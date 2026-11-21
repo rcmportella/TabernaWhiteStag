@@ -1,7 +1,7 @@
 # Equipamentos
 
 Os equipamentos em `equipment.py` usam preços em peças de ouro e pesos em
-libras. Os exemplos incluídos são espada longa, adaga, arco curto, armadura
+libras. Os exemplos incluídos são espada longa, adaga, machado grande, arco curto, armadura
 de couro, camisa de malha, cota de malha e poção de cura. `Weapon` e `Armor`
 também permitem criar outros equipamentos; `magic_bonus` acrescenta bônus
 mágico à CA ou às jogadas de ataque e dano.
@@ -31,26 +31,122 @@ desequipar sem remover. Uma poção usada é retirada do inventário e não pode
 ser reutilizada. Para outros efeitos, `Potion` recebe uma função que aplica
 o efeito ao alvo e retorna uma mensagem.
 
+Água benta (`HolyWater`) é consumida ao ser usada e causa automaticamente
+2d8 de dano radiante a mortos-vivos e ínferos; outros alvos não sofrem dano.
+O tipo do monstro deve ser informado em `creature_type` (por exemplo,
+`"undead"` ou `"fiend"`); um tipo ausente impede o uso sem consumir o frasco.
+Para lançá-la pelo código, use `hero.use_inventory_item(frasco, alvo)`.
+O frasco é preservado em salvamentos. Ainda não há interface de combate para
+selecionar inimigos nem verificação de alcance.
+
+Cada equipamento expõe `image`, o caminho da imagem em `Resources/Items`, ou
+`None` se ela não existir. O nome procurado é o do equipamento com extensão
+`.png`, também aceitando o nome sem espaços. `image_name` permite indicar
+outro nome de arquivo; poções de cura e rações já usam seus arquivos existentes.
+Na loja, itens sem imagem mostram "Sem imagem"; imagens inválidas geram erro.
+O nome personalizado é preservado no salvamento.
+
+Armas com `two_handed=True`, como `greataxe()` e `shortbow()`, não podem ser
+equipadas junto com um escudo. Equipar uma delas desequipa o escudo; equipar
+um escudo desequipa a arma de duas mãos. Ambos permanecem no inventário.
+Em salvamentos antigos com arco curto e escudo equipados, o arco permanece
+equipado e o escudo passa para o inventário.
+
+`ring_of_protection()` cria um Anel de Proteção +1, com custo de 1.000 po,
+peso zero e bônus de +1 à CA. Ele pode ser comprado e equipado no espaço
+esquerdo ou direito. Dois anéis iguais podem ser usados ao mesmo tempo, mas
+seus bônus não se acumulam. Para equipar um anel pelo código, use
+`hero.equip(anel, "ring_left")` ou `hero.equip(anel, "ring_right")`;
+`hero.unequip_ring("ring_left")` ou `"ring_right"` o desequipa.
+Os dois espaços são preservados nos salvamentos; arquivos anteriores
+continuam carregando sem anéis equipados.
+
 A CA usa a fórmula da armadura leve, média ou pesada, inclusive o limite de
 Destreza das armaduras médias. Armas à distância usam Destreza e armas com
 Finesse usam o maior modificador de Força ou Destreza. O sistema existente
 de ataque e personagens ainda usa regras D20 anteriores: não foi convertido
 integralmente para 5.2.1. Proficiências, propriedades adicionais
-das armas (incluindo duas mãos e Versatile), alcance, ações e restrições
+das armas (incluindo Versatile), alcance, ações e restrições
 de armadura não são aplicados; o chamador deve controlar ações e distância
 ao administrar poções.
 
+# Magias
+
+As magias cadastradas expõem `ritual` (booleano), `components` (tupla com
+`"V"`, `"S"` e/ou `"M"`) e `material_component` (descrição do material ou
+`None`). Esses dados seguem o SRD 5.2.1; "Cure Light Wounds" usa os componentes
+de "Cure Wounds". São apenas metadados: o lançamento ainda não verifica
+componentes nem implementa o tempo ou a economia de espaços de rituais.
+Os demais efeitos e atributos existentes não foram convertidos para 5.2.1.
+
+Magos, clérigos, feiticeiros, paladinos e patrulheiros têm limites de magias
+preparadas por nível de personagem conforme o SRD 5.2.1. Truques não ocupam
+esse limite. Magias de nível 1 ou superior precisam estar preparadas para
+serem lançadas; magias concedidas como sempre preparadas também não ocupam
+o limite. Na criação do herói, escolha até o limite da classe entre as magias
+de nível 1 disponíveis em `SPELL_LISTS`. Clique novamente para desfazer uma
+escolha; mudar de classe limpa a seleção. As magias escolhidas começam
+conhecidas e preparadas. Truques não fazem parte dessa seleção.
+Paladinos conhecem automaticamente Imposição de Mãos (Lay on Hands), sem
+ocupar uma vaga de magia preparada; ela usa a reserva de cura do paladino.
+A reserva é salva e recuperada no descanso longo. Salvamentos anteriores
+que não registravam essa reserva a recuperam com o valor máximo ao carregar;
+se a habilidade estava preparada, ela permanece conhecida como truque.
+A ficha do grupo mostra as magias conhecidas e preparadas. Em
+**Magias**, selecione entre as magias conhecidas e confirme a lista completa.
+As escolhas iniciais e as vagas adicionais podem ser preenchidas até o limite;
+trocas exigem descanso longo para magos e clérigos, uma troca por descanso
+longo para paladinos e patrulheiros, ou uma troca por nível de feiticeiro.
+O estado e as oportunidades de troca são preservados no salvamento.
+
+Por código, registre as magias conhecidas antes de prepará-las:
+
+```python
+from character import Character
+from spell import SPELL_LIBRARY
+
+hero = Character("Hero", "Wizard")
+hero.set_abilities(10, 10, 10, 15, 10, 10)
+hero.learn_spell(SPELL_LIBRARY["detect_magic"])
+hero.learn_spell(SPELL_LIBRARY["mage_armor"])
+hero.prepare_spells([SPELL_LIBRARY["detect_magic"]])
+hero.long_rest()
+hero.prepare_spells([SPELL_LIBRARY["mage_armor"]])
+```
+
+`grant_always_prepared_spell(spell)` registra uma magia concedida que não
+conta para o limite. Fora a seleção inicial, ainda não há interface para
+adquirir magias ou livro de magias interativo; o código que adiciona magias
+é responsável por respeitar as listas de classe. Também não há interface
+de descanso longo ainda; o método
+existente `long_rest()` ou `party.full_rest()` disponibiliza as trocas.
+As regras atuais de espaços não foram convertidas: truques ainda usam
+espaços de nível 0, e patrulheiros ainda não recebem espaços automaticamente.
+A característica Memorize Spell do mago ainda não foi
+implementada.
+
 Na criação, o personagem recebe 1.000 peças de ouro e pode comprar equipamentos
-na tela seguinte. Clique nos espaços para ver as opções; a mochila permite
-comprar poções e pacotes de 10 rações repetidamente. Arma, peitoral e escudo
+na tela seguinte. Clique nos espaços para ver as opções; use a roda do mouse
+ou as setas para percorrer listas maiores. A mochila permite comprar poções e
+pacotes de 10 rações repetidamente. A corda (`rope()`) também pode ser
+comprada para a mochila e custa 1 po, com peso de 5 libras.
+Arma, armadura, escudo e anéis
 são equipados automaticamente. O escudo especial concede +3 à CA. Voltar
 restaura o ouro e desfaz todas as compras; Prosseguir mantém os itens.
-Os preços da loja são específicos desta etapa, incluindo 50 po pela espada.
+Os preços são mostrados na lista de equipamentos.
 
 # Taverna
 
-Após equipar o herói, clique em Theron, Aveline ou no quadro de avisos para
-interagir. No quadro, aceite missões e examine a ficha dos possíveis
+Após equipar o herói, a primeira conversa com Theron começa automaticamente;
+avance pelas falas para conhecer a estalagem. Nas próximas visitas à taverna,
+escolha entre Theron, Aveline e o quadro de avisos. Depois da apresentação,
+Theron apresenta as opções diretamente nas conversas seguintes.
+As opções de hospedagem, rumores e equipamentos de Theron ainda não estão
+disponíveis. Aveline oferece rumores provisórios e vende pacotes de 10 rações
+por 1 po. Escolha quem receberá o pacote; a compra usa o ouro do grupo, na
+mesma ordem da loja de Ragnar. É possível comprar vários pacotes, mas Aveline
+não compra rações. Outras comidas e bebidas serão adicionadas futuramente.
+No quadro, aceite missões e examine a ficha dos possíveis
 companheiros antes de recrutá-los. A ficha pode ser rolada com a roda do
 mouse ou com as setas. O carisma do
 herói determina o limite de recrutas: zero até 10, um por ponto acima de 10,
@@ -58,21 +154,68 @@ até o máximo de cinco; nenhum recruta pode ter carisma maior que o do herói.
 O nível do recruta também deve ser igual ou inferior ao do herói. O grupo
 inclui o herói e tem no máximo seis integrantes.
 
-Após aceitar uma missão, aparece o botão para sair. Missões, diálogos e
-recrutas são provisórios: sair leva a uma tela temporária, de onde é possível
-voltar à taverna. As aventuras ainda não estão implementadas.
+Clique no retrato no canto inferior esquerdo da taverna, de Guluvia ou da loja
+para consultar a ficha do herói. Use Equipamentos para ver os itens equipados
+e a mochila, que lista os itens não equipados. Clique em um item da mochila
+para equipá-lo ou usá-lo; anéis permitem escolher o lado. Equipar uma arma de
+duas mãos ou um escudo desequipa o equipamento incompatível. Para consumíveis,
+escolha o integrante que receberá o efeito. Cada uso de rações consome uma
+unidade, sem outros efeitos de alimentação por enquanto; o pacote desaparece
+quando acaba. As setas na parte inferior permitem
+percorrer os membros recrutados, tanto na ficha quanto nos equipamentos.
+Use a roda do mouse ou as setas do teclado para rolar listas longas. O menu
+de pausa continua acessível com Esc.
+
+Faelan começa com uma adaga e uma armadura de couro equipadas. O exemplo na
+criação dos recrutas em `tavern.py` pode ser adaptado para os outros: adicione
+cada item ao inventário antes de equipá-lo. Os equipamentos iniciais são
+aplicados a novas partidas; salvamentos existentes mantêm seus inventários.
+
+Após aceitar uma missão, aparece o botão para sair para a cidade de Guluvia;
+recrutar companheiros é opcional. Na cidade, passe o mouse pelos locais e
+clique na taverna para voltar. Na loja de armas e armaduras, Ragnar compra
+armas, armaduras e escudos por 75% do valor e vende os itens definidos em
+`equipment.py`. Escolha o integrante que receberá a compra ou venderá um item.
+Compras vão à mochila, sem equipar; vender um item equipado o desequipa.
+O ouro disponível é o total do grupo: compras usam primeiro o ouro do herói,
+depois o dos demais na ordem do grupo; vendas creditam o herói. Preços
+fracionários são preservados. A estátua leva à praça: a banca à direita abre
+a loja de Edrick, a banca à esquerda está reservada para o futuro e o portão
+leva ao mapa do condado. Clique em Galluovia no mapa para voltar à praça.
+Na primeira conversa, Edrick explica sua missão se o herói concordar em ajudar;
+aceitar o aviso no quadro não substitui essa conversa. Depois de aceitar,
+é possível acessar a loja ou visitar o porão provisório. A loja usa por enquanto
+o inventário da loja de armas, sem aplicar o desconto mencionado na conversa.
+A escolha é preservada no salvamento; salvamentos anteriores permitem iniciar
+a conversa novamente. O Templo de Pelor oferece diálogo com Alarico e uma loja
+de poções de cura; os serviços clericais estão reservados para o futuro. O
+castelo ainda aguarda interações futuras. Missões,
+diálogos e recrutas são provisórios; as aventuras ainda não estão implementadas.
 
 # Salvamento
 
-Durante o jogo, pressione Esc para salvar, carregar ou voltar à tela principal.
-Há um único arquivo, `savegame.json`, na pasta do projeto; salvar novamente
-pede confirmação antes de substituí-lo. Carregar avisa que o progresso não
-salvo será perdido. Ao voltar à tela principal, escolha salvar, não salvar ou
-cancelar; também é possível continuar a sessão em memória ou carregar o
-arquivo pelo menu inicial.
+Durante o jogo, inclusive na cidade e nas telas da taverna, pressione Esc para
+salvar, carregar ou voltar à tela principal.
+Há quatro slots para salvar ou carregar, selecionáveis nos menus de pausa e
+inicial. A lista indica se cada slot está ocupado e identifica o slot atual
+após salvar ou carregar. Substituir um slot ocupado pede confirmação;
+carregar durante a partida avisa que o progresso não salvo será perdido.
+Ao voltar à tela principal, escolha salvar, não salvar ou cancelar; também é
+possível carregar a última aventura salva pelo botão Continuar. Se houver uma
+sessão em memória, o jogo pede confirmação antes de descartá-la.
+
+O slot 1 usa o arquivo `savegame.json` já existente, preservando salvamentos
+anteriores. Os outros slots usam `savegame_2.json` a `savegame_4.json` na
+pasta do projeto.
+O jogo registra a ordem dos salvamentos para identificar o último slot salvo;
+salvamentos anteriores usam a data de modificação até serem salvos novamente.
+Se um arquivo estiver ilegível ou a ordem for ambígua, o jogo informa o erro
+em vez de escolher outro slot automaticamente.
 
 O salvamento preserva o grupo, atributos, retratos, inventários, magias,
-equipamentos, missões aceitas e local atual. Poções de efeito personalizado e
+equipamentos, missões aceitas, local atual e conclusão da conversa inicial
+com Theron. Salvamentos anteriores apresentam a conversa inicial novamente.
+Poções de efeito personalizado e
 outros tipos de itens ou magias não cadastrados não são serializados: nesse
 caso o jogo informa o erro sem substituir o arquivo existente.
 

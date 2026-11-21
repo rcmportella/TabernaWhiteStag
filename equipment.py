@@ -177,6 +177,42 @@ class HealingPotion(Potion):
         target.heal(dice.d4(2, 2))
         return f"{target.name} regains {target.current_hp - before} HP"
 
+class GreaterHealingPotion(Potion):
+    image_name = "GreaterHealingPotion.png"
+
+    def __init__(self):
+        super().__init__("Potion of Greater Healing", 150, 0.5, self._heal)
+
+    @staticmethod
+    def _heal(target: "Character") -> str:
+        before = target.current_hp
+        target.heal(dice.d4(4, 2))
+        return f"{target.name} regains {target.current_hp - before} HP"
+
+class SuperiorHealingPotion(Potion):
+    image_name = "SuperiorHealingPotion.png"
+
+    def __init__(self):
+        super().__init__("Potion of Superior Healing", 300, 0.5, self._heal)
+
+    @staticmethod
+    def _heal(target: "Character") -> str:
+        before = target.current_hp
+        target.heal(dice.d4(8, 8))
+        return f"{target.name} regains {target.current_hp - before} HP"
+
+class SupremeHealingPotion(Potion):
+    image_name = "SupremeHealingPotion.png"
+
+    def __init__(self):
+        super().__init__("Potion of Supreme Healing", 600, 0.5, self._heal)
+
+    @staticmethod
+    def _heal(target: "Character") -> str:
+        before = target.current_hp
+        target.heal(dice.d4(10, 20))
+        return f"{target.name} regains {target.current_hp - before} HP"
+
 class HolyWater(Equipment):
     """A single-use vial that damages undead and fiends."""
 
@@ -341,4 +377,12 @@ def lantern() -> Equipment:
     return Equipment("Lantern", 5, 2)
 def shovel() -> Equipment:
     return Equipment("Shovel", 2, 5)
+def healing_potion() -> HealingPotion:
+    return HealingPotion()
+def greater_healing_potion() -> GreaterHealingPotion:
+    return GreaterHealingPotion()
+def superior_healing_potion() -> SuperiorHealingPotion:
+    return SuperiorHealingPotion()
+def supreme_healing_potion() -> SupremeHealingPotion:
+    return SupremeHealingPotion()
 

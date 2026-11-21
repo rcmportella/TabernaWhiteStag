@@ -217,7 +217,7 @@ class Goblin(Monster):
             treasure=["10 gold pieces"],
             image_name="goblin.png",
             initiative_bonus=2,
-            size="Small"
+            size="Small",
             challenge_rating="1/4",
         )
         self.reflex_save = 3
@@ -399,6 +399,7 @@ class GiantRat(Monster):
             initiative_bonus=3,
             size="Small",
             challenge_rating="1/8",
+            experience_points= 25,
         )
         # Saving throws baseados nos modificadores da imagem
         self.reflex_save = 3          # Destreza +3

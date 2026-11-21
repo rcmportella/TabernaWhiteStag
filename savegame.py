@@ -401,7 +401,8 @@ def _state_data(state):
                 for character, label in state.recruits]
     if len(set(members)) != len(members) or len(members) > 6:
         raise SaveError("Companhia inválida")
-    if state.location not in ("tavern", "outside", "blacksmith", "plaza", "county", "edrick"):
+    if state.location not in ("tavern", "outside", "blacksmith", "plaza", "county",
+                              "edrick", "pelor"):
         raise SaveError("Local desconhecido")
     if type(state.theron_intro_seen) is not bool:
         raise SaveError("Estado do diálogo de Theron inválido")
@@ -462,7 +463,8 @@ def _state_from_data(data):
         raise SaveError("Lista de recrutas duplicada")
     quests = {_string(quest, "missão") for quest in _list(data["quests"], "missões")}
     location = _string(data["location"], "local")
-    if location not in ("tavern", "outside", "blacksmith", "plaza", "county", "edrick"):
+    if location not in ("tavern", "outside", "blacksmith", "plaza", "county",
+                        "edrick", "pelor"):
         raise SaveError("Local desconhecido")
     theron_intro_seen = data.get("theron_intro_seen", False)
     if type(theron_intro_seen) is not bool:

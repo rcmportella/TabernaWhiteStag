@@ -11,7 +11,7 @@ from character_creation import (
     BUTTON, BUTTON_DISABLED, GOLD, RESULT_CANCEL, RESULT_NEXT, RESULT_QUIT, TEXT,
 )
 from equipment import (
-    Armor, Equipment, HealingPotion, RationPack, Ring, Shield, Weapon,
+    Armor, Equipment, HealingPotion, GreaterHealingPotion, SuperiorHealingPotion, SupremeHealingPotion, RationPack, Ring, Shield, Weapon,
     dagger, greataxe, ring_of_protection, rope,
 )
 
@@ -45,6 +45,9 @@ CATALOG = (
     ShopItem("Anel de Proteção +1", ring_of_protection, "ring_left"),
     ShopItem("Anel de Proteção +1", ring_of_protection, "ring_right"),
     ShopItem("Poção de cura", HealingPotion, "backpack"),
+    ShopItem("Poção de cura maior", GreaterHealingPotion, "backpack"),
+    ShopItem("Poção de cura superior", SuperiorHealingPotion, "backpack"),
+    ShopItem("Poção de cura suprema", SupremeHealingPotion, "backpack"),
     ShopItem("Rações (10)", RationPack, "backpack"),
     ShopItem("Corda", rope, "backpack"),
 )

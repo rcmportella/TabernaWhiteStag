@@ -111,7 +111,7 @@ class Character:
         
         # Initialize derived stats (HP, spell slots, etc)
         self._update_derived_stats()
-        
+        self.current_hp = self.max_hp # primeira inicialização do HP atual
 
     def required_alignment(char_class):
         """Alignment imposed by the class, or None if unrestricted"""
@@ -132,7 +132,8 @@ class Character:
         self.wisdom = dice.ability_score()
         self.charisma = dice.ability_score()
         self._update_derived_stats()
-        
+        self.current_hp = self.max_hp # atualiza HP atual ao rolar habilidades
+
     def set_abilities(self, str_score, dex, con, int_score, wis, cha):
         """Set ability scores manually"""
         self.strength = str_score
@@ -142,7 +143,8 @@ class Character:
         self.wisdom = wis
         self.charisma = cha
         self._update_derived_stats()
-        
+        self.current_hp = self.max_hp # atualiza HP atual ao definir manualmente as habilidades
+
     def _update_derived_stats(self):
         """Update HP, AC, and other derived stats based on abilities"""
         con_mod = self.get_ability_modifier('constitution')
@@ -204,7 +206,6 @@ class Character:
         
         # Ensure HP is at least 1 per level
         self.max_hp = max(self.max_hp, self.level)
-        self.current_hp = self.max_hp
         
         self._armor_class_bonus = 0
         
@@ -456,7 +457,7 @@ class Character:
         if self.is_dead:
             return                          # morto não cura
         self.current_hp = min(self.current_hp + amount, self.max_hp)
-        if self.current_hp > 0 and self.dying:
+        if self.current_hp > 0 and (self.dying or self.stable):
             self.dying = False
             self.stable = False
             self.death_successes = 0
@@ -750,6 +751,8 @@ class Character:
     def can_act(self):
         """False se o personagem não pode realizar ações no turno."""
         if self.is_dead:
+            return False
+        if not self.is_alive():
             return False
         if self.conditions & (Condition.UNCONSCIOUS | Condition.PARALYZED | Condition.STUNNED):
             return False

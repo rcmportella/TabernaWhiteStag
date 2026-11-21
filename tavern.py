@@ -9,6 +9,8 @@ import pygame
 from dialog import Dialog, Choice, rumor_choice, DialogNode
 from blacksmith import Blacksmith, gold_text
 from edrick import build_edrick_dialog
+from pelor import build_pelor_dialog
+
 from character import Character
 from character_creation import (
     ABILITY_LABELS, BUTTON, BUTTON_DISABLED, CLASSES, GOLD, RESULT_QUIT, TEXT,
@@ -143,7 +145,7 @@ class Tavern:
                 pygame.image.load(str(NPC_PORTRAITS / f"{name}.png")).convert_alpha(),
                 DIALOGUE_PORTRAIT.size,
             )
-            for name in ("Theron", "Aveline", "Edrick")
+            for name in ("Theron", "Aveline", "Edrick", "Alarico")
         }
         self.party = Party(hero)
         self.recruits = []
@@ -212,6 +214,8 @@ class Tavern:
         self.edrick_shop = None
         self.edrick_mission_accepted = False
         self.edrick_cellar_cleared = False
+        self.pelor_dialog = None
+        self.pelor_shop = None
         self.board_tab = "quests"
         self.outside = False
         self.blacksmith = None
@@ -394,6 +398,13 @@ class Tavern:
             self.edrick_shop.draw()
             self.draw_hero_portrait()
             return
+        if self.pelor_dialog is not None and self.pelor_dialog.open:
+            self.pelor_dialog.draw(self.window)
+            return
+        if self.pelor_shop is not None:
+            self.pelor_shop.draw()
+            self.draw_hero_portrait()
+            return
         if self.blacksmith is not None:
             self.blacksmith.draw()
             self.draw_hero_portrait()
@@ -501,6 +512,10 @@ class Tavern:
     def open_edrick_dialogue(self):
         self.edrick_dialog = build_edrick_dialog(self)
         self.edrick_dialog.start_dialog()
+
+    def open_pelor_dialogue(self):
+        self.pelor_dialog = build_pelor_dialog(self)
+        self.pelor_dialog.start_dialog()
 
     def open_edrick_shop(self):
         self.edrick_shop = Blacksmith(self.window, self.party)
@@ -922,6 +937,17 @@ class Tavern:
                 self.edrick_shop = None
                 self.city.set_screen("plaza")
             return
+        if self.pelor_dialog is not None and self.pelor_dialog.open:
+            if self.pelor_dialog.handle_event(event) == "closed":
+                self.pelor_dialog = None
+                if self.pelor_shop is None:
+                    self.city.set_screen("plaza")
+            return
+        if self.pelor_shop is not None:
+            if self.pelor_shop.handle_event(event) == "exit":
+                self.pelor_shop = None
+                self.city.set_screen("plaza")
+            return
 
         if ((self.outside or not self.panel) and event.type == pygame.MOUSEBUTTONDOWN
                 and event.button == 1 and self.hero_portrait_rect().collidepoint(event.pos)):
@@ -942,6 +968,8 @@ class Tavern:
                     self.blacksmith = Blacksmith(self.window, self.party)
                 elif self.city.screen=="edrick" and self.edrick_dialog is None:
                     self.open_edrick_dialogue()
+                elif self.city.screen == "pelor" and self.pelor_dialog is None:
+                    self.open_pelor_dialogue()
             return
         if self.panel:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -1000,8 +1028,8 @@ class Tavern:
         self.edrick_shop = None
         self.edrick_mission_accepted = state.edrick_mission_accepted
         self.edrick_cellar_cleared = state.edrick_cellar_cleared
-        self.outside = state.location in ("outside", "blacksmith", "plaza", "county", "edrick")
-        self.city.set_screen(state.location if state.location in ("plaza", "county", "edrick")
+        self.outside = state.location in ("outside", "blacksmith", "plaza", "county", "edrick", "pelor")
+        self.city.set_screen(state.location if state.location in ("plaza", "county", "edrick", "pelor")
                              else "outside")
         self.blacksmith = (Blacksmith(self.window, self.party)
                            if state.location == "blacksmith" else None)

@@ -14,7 +14,7 @@ BACK_BUTTON = pygame.Rect(1255, 940, 250, 52)
 LOCATIONS = {
     "tavern": ("Taverna", pygame.Rect(0, 60, 460, 900)),
     "shop": ("Loja de armas e armaduras", pygame.Rect(1270, 520, 266, 445)),
-    "temple": ("Templo", pygame.Rect(970, 320, 300, 385)),
+    "pelor": ("Templo", pygame.Rect(970, 320, 300, 385)),
     "statue": ("Estátua", pygame.Rect(805, 560, 95, 235)),
     "castle": ("Castelo", pygame.Rect(700, 0, 490, 260)),
 }
@@ -22,6 +22,7 @@ PLAZA_LOCATIONS = {
     "edrick": ("Loja de Edrick", pygame.Rect(650, 575, 490, 220)),
     "market": ("Mercado", pygame.Rect(0, 520, 325, 210)),
     "county": ("Saída da cidade", pygame.Rect(1250, 490, 135, 220)),
+    "pelor": ("Templo de Pelor", pygame.Rect(560, 120, 420, 500)),
 }
 COUNTY_LOCATIONS = {
     "plaza": ("Guluvia (Galluovia)", pygame.Rect(435, 655, 200, 80)),
@@ -31,6 +32,7 @@ SCREENS = {
     "plaza": ("PlazadeGuluvia.png", MAP_SIZE, PLAZA_LOCATIONS),
     "county": ("CondadodeGuluvia.png", COUNTY_SIZE, COUNTY_LOCATIONS),
     "edrick": ("LojadoEdrick.png", MAP_SIZE, {}),
+    "pelor": ("TemplodePelor.png", MAP_SIZE, {}),
 }
 
 
@@ -101,22 +103,28 @@ class Guluvia:
             pygame.draw.rect(self.window, (20, 14, 10), panel, border_radius=6)
             pygame.draw.rect(self.window, GOLD, panel, 2, border_radius=6)
             self.window.blit(text, rect)
-        if self.screen in ("plaza", "edrick"):
+        if self.screen in ("plaza", "edrick", "pelor"):
             rect = self.back_button_rect()
             pygame.draw.rect(self.window, BUTTON, rect, border_radius=6)
             pygame.draw.rect(self.window, GOLD, rect, 2, border_radius=6)
-            label = "Voltar a Guluvia" if self.screen == "plaza" else "Voltar à praça"
+            if self.screen == "plaza":
+                label = "Voltar a Guluvia"
+            else:
+                label = "Voltar à praça"
             text = self.font.render(label, True, TEXT)
             self.window.blit(text, text.get_rect(center=rect.center))
 
     def handle_click(self, pos):
-        if self.screen in ("plaza", "edrick") and self.back_button_rect().collidepoint(pos):
+        if self.screen in ("plaza", "edrick", "pelor") and self.back_button_rect().collidepoint(pos):
             self.set_screen("outside" if self.screen == "plaza" else "plaza")
             return False
         location = self.location_at(pos)
         if self.screen == "outside" and location in ("tavern", "shop"):
             self.message = ""
             return location
+        if location == "pelor":
+            self.set_screen("pelor")
+            return False
         if location in ("statue", "plaza", "county", "edrick"):
             self.set_screen("plaza" if location == "statue" else location)
             return False
