@@ -86,6 +86,12 @@ class Combat:
             self.dead_hero_icon = pygame.transform.scale(self.dead_hero_icon, (self.tile_size, self.tile_size))
         except (pygame.error, FileNotFoundError):
             self.dead_hero_icon = None
+        #Carrega ícone de herói caído (criticamente ferido)
+        try:
+            self.critical_hero_icon = pygame.image.load(Path("Resources/Portraits/Heroes/Fallen_Hero.png"))
+            self.critical_hero_icon = pygame.transform.scale(self.critical_hero_icon, (self.tile_size, self.tile_size))
+        except (pygame.error, FileNotFoundError):
+            self.critical_hero_icon = None
 
         self.combatants = []
         self._setup_entities(monster_class, monster_count)
@@ -147,7 +153,7 @@ class Combat:
 
         for _ in range(len(self.combatants)):
             self.turn_index = (self.turn_index + 1) % len(self.combatants)
-            if self.current_combatant.entity.is_alive():
+            if self._needs_turn(self.current_combatant):
                 break
         
         if self.turn_index == 0:
@@ -378,27 +384,38 @@ class Combat:
                     # Look for target at clicked cell
                     found_target = False
                     for c in self.combatants:
-                        if c.x == gx and c.y == gy and c.entity.is_alive():
+                        if c.x == gx and c.y == gy:
                             is_beneficial = self._is_beneficial_spell(self.selected_spell)
                             is_same_team = c.is_player == self.current_combatant.is_player
                             
                             # Route spell based on type:
                             # 1. Self-cast (range_ft == 0): Only caster
-                            # 2. Beneficial: Allies or self
-                            # 3. Offensive: Enemies only
+                            # 2. Beneficial: Allies (living or unconscious, not dead)
+                            # 3. Offensive: Enemies (must be alive)
+                            
                             if self.selected_spell.range_ft == 0:
+                                # Self-cast spell
                                 if c == self.current_combatant:
                                     self._cast_spell_on_target(self.selected_spell, c)
                                     found_target = True
                                 else:
                                     self.log.append("Essa magia só pode ser lançada em você mesmo.")
                             elif is_beneficial and is_same_team:
-                                self._cast_spell_on_target(self.selected_spell, c)
-                                found_target = True
+                                # Beneficial spell on ally
+                                if c.entity.is_dead:
+                                    self.log.append(f"{c.entity.name} está morto e não pode ser curado.")
+                                else:
+                                    self._cast_spell_on_target(self.selected_spell, c)
+                                    found_target = True
                             elif not is_beneficial and not is_same_team:
-                                self._cast_spell_on_target(self.selected_spell, c)
-                                found_target = True
+                                # Offensive spell on enemy
+                                if not c.entity.is_alive():
+                                    self.log.append(f"{c.entity.name} já está caído.")
+                                else:
+                                    self._cast_spell_on_target(self.selected_spell, c)
+                                    found_target = True
                             else:
+                                # Invalid target
                                 if is_same_team:
                                     self.log.append("Você não pode atacar aliados com essa magia!")
                                 else:
@@ -702,6 +719,15 @@ class Combat:
                     continue
                 if not c.entity.is_alive():
                     # desenhar jogador incapacitado (funcionalidade futura)
+                    # Desenha o ícone do herói caído no tile onde ele caiu
+                    sx = GRID_OFFSET_X + round(c.x * self.tile_size)
+                    sy = GRID_OFFSET_Y + round(c.y * self.tile_size)
+                    if self.critical_hero_icon:
+                        self.window.blit(self.critical_hero_icon, (sx, sy))
+                    else:
+                        # Fallback: desenha um X vermelho
+                        pygame.draw.line(self.window, (255, 0, 0), (sx, sy), (sx + self.tile_size, sy + self.tile_size), 3)
+                        pygame.draw.line(self.window, (255, 0, 0), (sx + self.tile_size, sy), (sx, sy + self.tile_size), 3)
                     continue
             else:
                 if not c.entity.is_alive():
