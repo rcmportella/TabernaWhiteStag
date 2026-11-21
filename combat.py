@@ -80,6 +80,13 @@ class Combat:
         self.background = pygame.Surface(window.get_size())
         self.background.fill((30, 30, 40))
 
+        # Carrega ícone de herói morto
+        try:
+            self.dead_hero_icon = pygame.image.load(Path("Resources/Portraits/Heroes/Dead_Hero.png"))
+            self.dead_hero_icon = pygame.transform.scale(self.dead_hero_icon, (self.tile_size, self.tile_size))
+        except (pygame.error, FileNotFoundError):
+            self.dead_hero_icon = None
+
         self.combatants = []
         self._setup_entities(monster_class, monster_count)
         self._roll_initiative()
@@ -683,7 +690,15 @@ class Combat:
         for c in self.combatants:
             if c.is_player:
                 if c.entity.is_dead:
-                    # desenhar combatente morto do jogador (funcionalidade futura)
+                    # Desenha o ícone do herói morto no tile onde ele morreu
+                    sx = GRID_OFFSET_X + round(c.x * self.tile_size)
+                    sy = GRID_OFFSET_Y + round(c.y * self.tile_size)
+                    if self.dead_hero_icon:
+                        self.window.blit(self.dead_hero_icon, (sx, sy))
+                    else:
+                        # Fallback: desenha um X vermelho
+                        pygame.draw.line(self.window, (255, 0, 0), (sx, sy), (sx + self.tile_size, sy + self.tile_size), 3)
+                        pygame.draw.line(self.window, (255, 0, 0), (sx + self.tile_size, sy), (sx, sy + self.tile_size), 3)
                     continue
                 if not c.entity.is_alive():
                     # desenhar jogador incapacitado (funcionalidade futura)
