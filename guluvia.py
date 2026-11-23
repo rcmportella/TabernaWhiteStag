@@ -26,6 +26,12 @@ PLAZA_LOCATIONS = {
 }
 COUNTY_LOCATIONS = {
     "plaza": ("Guluvia (Galluovia)", pygame.Rect(435, 655, 200, 80)),
+    "thorold": ("Thorold", pygame.Rect(245, 300, 110, 100)),
+    "mere": ("Mere", pygame.Rect(700, 470, 90, 90)),
+    "onsau": ("ON'Sau", pygame.Rect(150, 560, 110, 100)),
+    "deadmule": ("Dead Mule", pygame.Rect(360, 885, 110, 100)),
+    "velorso": ("Velorso", pygame.Rect(700, 1125, 120, 110)),
+    "silver_palace": ("Palace of the Silver Princess", pygame.Rect(120, 160, 160, 140)),
 }
 SCREENS = {
     "outside": ("Guluvia.png", MAP_SIZE, LOCATIONS),
@@ -33,6 +39,14 @@ SCREENS = {
     "county": ("CondadodeGuluvia.png", COUNTY_SIZE, COUNTY_LOCATIONS),
     "edrick": ("LojadoEdrick.png", MAP_SIZE, {}),
     "pelor": ("TemplodePelor.png", MAP_SIZE, {}),
+    "castle": ("CastleGuluvia.png", MAP_SIZE, {}),
+    "thorold": ("Thorold.png", MAP_SIZE, {}),
+    "mere": ("MereHaunted.png", MAP_SIZE, {}),
+    "onsau": ("ONSau.png", MAP_SIZE, {}),
+    "deadmule": ("DeadMule.png", MAP_SIZE, {}),
+    "velorso": ("Velorso.png", MAP_SIZE, {}),
+
+    "silver_palace": ("PalaceOfTheSilverPrincess.png", MAP_SIZE, {}),
 }
 
 
@@ -122,11 +136,11 @@ class Guluvia:
         if self.screen == "outside" and location in ("tavern", "shop"):
             self.message = ""
             return location
-        if location == "pelor":
-            self.set_screen("pelor")
+        if location=="statue":
+            self.set_screen("plaza")
             return False
-        if location in ("statue", "plaza", "county", "edrick"):
-            self.set_screen("plaza" if location == "statue" else location)
+        if location in SCREENS:
+            self.set_screen(location)
             return False
         if location is not None:
             self.message = f"{SCREENS[self.screen][2][location][0]}: disponível futuramente."

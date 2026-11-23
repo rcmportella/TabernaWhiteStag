@@ -9,6 +9,7 @@ from dialog import Choice, Dialog, DialogNode
 from equipment import torch, shovel, crowbar, rope, lantern
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
+from monster import GiantRat
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "LojadoEdrick.png"
 BASEMENT_MAP = Path(__file__).resolve().parent / "edrickcellar.json"
@@ -79,7 +80,7 @@ def build_edrick_dialog(host) -> Dialog:
             dialog.set_lines([("Edrick", f"Erro ao carregar o porão: {e}")])
             return None
         
-        combat = Combat(host.window, host.party, mapa)
+        combat = Combat(host.window, host.party, mapa, [GiantRat() for _ in range(8)])
         result = combat.run()
         
         if result == "victory":

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pygame
 import dice
+import random
 
 CREATURE_TYPES = frozenset((
     "aberration", "beast", "celestial", "construct", "dragon", "elemental",
@@ -340,6 +341,7 @@ class GiantSpider(Monster):
 class Zombie(Monster):
     """Slow undead creature"""
     def __init__(self):
+        zombie_images = ["ZumbiM.png", "ZumbiF.png"]
         super().__init__(
             name="Zombie",
             hit_dice="2d12+3",
@@ -349,7 +351,7 @@ class Zombie(Monster):
             creature_type="undead",
             special_abilities=["Undead: immune to mind-affecting"],
             treasure=[],
-            image_name="zombie.png",
+            image_name=random.choice(zombie_images),
             initiative_bonus=-2,
             size="Medium",
             challenge_rating="1/4",

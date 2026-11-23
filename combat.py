@@ -11,7 +11,6 @@ import pygame
 
 import dice
 from character_creation import BUTTON, BUTTON_DISABLED, GOLD, TEXT
-from monster import GiantRat
 from party import Party
 from tilemap import TileMap
 from spell import SPELL_LIBRARY
@@ -53,7 +52,7 @@ class Combatant:
                 img_surface, (sprite_size, sprite_size))
 
 class Combat:
-    def __init__(self, window: pygame.Surface, party: Party, tilemap: TileMap, monster_class=GiantRat, monster_count=8):
+    def __init__(self, window: pygame.Surface, party: Party, tilemap: TileMap, monsters,):
         self.window = window
         self.party = party
         self.tilemap = tilemap
@@ -94,10 +93,10 @@ class Combat:
             self.critical_hero_icon = None
 
         self.combatants = []
-        self._setup_entities(monster_class, monster_count)
+        self._setup_entities(monsters)
         self._roll_initiative()
 
-    def _setup_entities(self, monster_class, monster_count):
+    def _setup_entities(self, monsters):
         for i, char in enumerate(self.party.members):
             c = Combatant(char, True, self.tile_size)
             if i < len(self.tilemap.party_positions):
@@ -106,8 +105,7 @@ class Combat:
                 c.x, c.y = i, 0
             self.combatants.append(c)
 
-        for i in range(monster_count):
-            mon = monster_class()
+        for i, mon in enumerate(monsters):
             c = Combatant(mon, False, self.tile_size)
             if i < len(self.tilemap.monster_positions):
                 c.x, c.y = self.tilemap.monster_positions[i]

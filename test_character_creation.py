@@ -70,6 +70,14 @@ class CharacterCreationSpellTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.creation.toggle_spell("magic_missile")
 
+    def test_paladin_build_uses_required_alignment(self):
+        self.set_class("Paladin")
+
+        hero = self.creation.build_character()
+
+        self.assertEqual(hero.alignment, "Lawful Good")
+        self.assertTrue(self.creation.dropdowns["alignment"].locked)
+
     def test_selection_limit_deselection_and_class_switch(self):
         self.set_class("Wizard")
         options = self.creation.spell_options()

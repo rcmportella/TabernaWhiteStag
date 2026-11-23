@@ -47,6 +47,25 @@ class TheronDialogueTests(unittest.TestCase):
         self.game.handle_event(click(THERON_NEXT.center))
         self.game.handle_event(click(THERON_NEXT.center))
 
+    def test_theron_lodging_runs_callback_and_uses_party_gold(self):
+        game = self.game
+        companion = Character("Companheiro")
+        game.party.members.append(companion)
+        game.hero.gold = 0
+        companion.gold = 2
+        game.hero.current_hp = 1
+
+        dialog = game.build_theron_dialog()
+        dialog.start_dialog("lodging")
+        choice = next(c for c in dialog.current.choices
+                      if c.label == "Alugar quarto")
+        dialog._choose(choice)
+
+        self.assertEqual(dialog.current.id, "lodging")
+        self.assertEqual(game.party.total_gold(), 0)
+        self.assertEqual(game.hero.current_hp, game.hero.max_hp)
+        self.assertIn("totalmente recuperados", dialog.current.lines[0][1])
+
     def test_intro_sequence_and_return_visit(self):
         game = self.game
         self.open_theron()

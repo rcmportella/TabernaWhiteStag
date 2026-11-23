@@ -10,6 +10,7 @@ from dialog import Dialog, Choice, rumor_choice, DialogNode
 from blacksmith import Blacksmith, gold_text
 from edrick import build_edrick_dialog
 from pelor import build_pelor_dialog
+from castle import build_castle_dialog
 
 from character import Character
 from character_creation import (
@@ -145,7 +146,7 @@ class Tavern:
                 pygame.image.load(str(NPC_PORTRAITS / f"{name}.png")).convert_alpha(),
                 DIALOGUE_PORTRAIT.size,
             )
-            for name in ("Theron", "Aveline", "Edrick", "Alarico")
+            for name in ("Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss")
         }
         self.party = Party(hero)
         self.recruits = []
@@ -216,6 +217,11 @@ class Tavern:
         self.edrick_cellar_cleared = False
         self.pelor_dialog = None
         self.pelor_shop = None
+        self.castle_dialog = None
+        self.mere_quest_accepted = False
+        self.mere_quest_completed = False
+        self.palace_quest_accepted = False
+        self.palace_quest_completed = False
         self.board_tab = "quests"
         self.outside = False
         self.blacksmith = None
@@ -269,9 +275,10 @@ class Tavern:
                         Choice("Nos vemos mais tarde", target=None),
                     ]),
             DialogNode("lodging",
-                    lines=[("Theron", "Hospedagem: disponível futuramente.")],
-                    choices=[Choice("Voltar ao menu", target="menu"),
-                                Choice("Nos vemos mais tarde", target=None)]),
+                    lines=[("Theron", "Uma noite de hospedagem custará 1 peça de ouro por membro do grupo.")],
+                    choices=[Choice("Alugar quarto", target=self._theron_lodging),
+                        Choice("Voltar ao menu", target="menu"),
+                        Choice("Nos vemos mais tarde", target=None)]),
             DialogNode("equipment_placeholder",
                     lines=[("Theron", "Equipamentos: disponível futuramente.")],
                     choices=[Choice("Voltar ao menu", target="menu"),
@@ -319,6 +326,40 @@ class Tavern:
         ]
         return Dialog(nodes, "menu", self.background, default_portrait=self.npc_portraits["Aveline"],
                     host=self)
+
+    def _theron_lodging(self, dialog):
+        cost = len(self.party)
+
+        if self.party.total_gold() < cost:
+            dialog.set_lines([
+                (
+                    "Theron",
+                    f"A hospedagem custa {cost} peça(s) de ouro para o grupo inteiro. "
+                    "Vocês não possuem ouro suficiente."
+                )
+            ])
+            return "lodging"
+
+        remaining = cost
+        for member in self.party.members:
+            contribution = min(max(member.gold, 0), remaining)
+            member.gold -= contribution
+            remaining -= contribution
+            if remaining <= 0:
+                break
+
+        for member in self.party.members:
+            member.long_rest()
+
+        dialog.set_lines([
+            (
+                "Theron",
+                f"Excelente. A hospedagem custou {cost} peça(s) de ouro. "
+                "Vocês descansam durante a noite e acordam totalmente recuperados."
+            )
+        ])
+
+        return "lodging"
 
     def _aveline_shop_enter(self, dialog):
         member = self.party.members[self.aveline_member_index]
@@ -400,6 +441,9 @@ class Tavern:
             return
         if self.pelor_dialog is not None and self.pelor_dialog.open:
             self.pelor_dialog.draw(self.window)
+            return
+        if self.castle_dialog is not None and self.castle_dialog.open:
+            self.castle_dialog.draw(self.window)
             return
         if self.pelor_shop is not None:
             self.pelor_shop.draw()
@@ -499,11 +543,6 @@ class Tavern:
             "menu" if self.theron_intro_seen else "intro0")
         self.theron_intro_seen = True
 
-    def handle_theron_click(self, pos):
-        # Only needed if your Dialog.handle_event takes a pos rather than an event.
-        # If it takes an event (recommended), delete this method entirely.
-        pass
-
     def open_aveline_dialogue(self):
         self.aveline_dialog = self.build_aveline_dialog()
         self.aveline_dialog.start_dialog("menu")
@@ -516,6 +555,10 @@ class Tavern:
     def open_pelor_dialogue(self):
         self.pelor_dialog = build_pelor_dialog(self)
         self.pelor_dialog.start_dialog()
+
+    def open_castle_dialogue(self):
+        self.castle_dialog = build_castle_dialog(self)
+        self.castle_dialog.start_dialog()
 
     def open_edrick_shop(self):
         self.edrick_shop = Blacksmith(self.window, self.party)
@@ -949,6 +992,12 @@ class Tavern:
                 self.city.set_screen("plaza")
             return
 
+        # NEW: Castle dialog owns input while open
+        if self.castle_dialog is not None and self.castle_dialog.open:
+            if self.castle_dialog.handle_event(event) == "closed":
+                self.castle_dialog = None
+            return
+
         if ((self.outside or not self.panel) and event.type == pygame.MOUSEBUTTONDOWN
                 and event.button == 1 and self.hero_portrait_rect().collidepoint(event.pos)):
             self.party_view = "character"
@@ -970,6 +1019,8 @@ class Tavern:
                     self.open_edrick_dialogue()
                 elif self.city.screen == "pelor" and self.pelor_dialog is None:
                     self.open_pelor_dialogue()
+                elif self.city.screen == "castle" and self.castle_dialog is None:
+                    self.open_castle_dialogue()
             return
         if self.panel:
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:

@@ -113,6 +113,7 @@ class Character:
         self._update_derived_stats()
         self.current_hp = self.max_hp # primeira inicialização do HP atual
 
+    @staticmethod
     def required_alignment(char_class):
         """Alignment imposed by the class, or None if unrestricted"""
         return CLASS_ALIGNMENT_RESTRICTIONS.get(char_class)
