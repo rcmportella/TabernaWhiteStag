@@ -1,0 +1,62 @@
+{
+  "map_size": [
+    1536,
+    1024
+  ],
+  "hotspots": [
+    {
+      "label": "Loja do Edrick",
+      "rect": [
+        698,
+        599,
+        442,
+        237
+      ]
+    },
+    {
+      "label": "Loja de Magica",
+      "rect": [
+        11,
+        551,
+        309,
+        293
+      ]
+    },
+    {
+      "label": "Templo de Pelor",
+      "rect": [
+        612,
+        230,
+        425,
+        357
+      ]
+    },
+    {
+      "label": "Castelo de Guluvia",
+      "rect": [
+        237,
+        51,
+        367,
+        198
+      ]
+    },
+    {
+      "label": "Saida de Guluvia",
+      "rect": [
+        1198,
+        426,
+        223,
+        280
+      ]
+    },
+    {
+      "label": "Plaza da Taverna",
+      "rect": [
+        1447,
+        244,
+        85,
+        774
+      ]
+    }
+  ]
+}

@@ -1,31 +1,39 @@
-"""The tavern hub and its provisional quests and recruits."""
+"""The tavern hub and its provisional quests and recruits.
+
+Previously this was a 1100-line ``Tavern`` class doing three jobs at once:
+tavern screen, game-state container, and screen manager. The state moved to
+``GameContext`` (in ``game_context.py``) and the screen-manager role moved to
+``ScreenManager`` (in ``screens.py``). What's left here is several small
+``Screen`` subclasses, one per modal:
+
+  - ``TavernScreen``          — the tavern room (Theron/Aveline/Board hotspots)
+  - ``BoardScreen``           — the quest & recruit board panel
+  - ``RecruitDetailsScreen``  — examine-a-recruit modal
+  - ``PartyViewScreen``       — character/equipment/spells modal
+
+The dialog builders (``build_theron_dialog``, ``build_aveline_dialog``) are
+now module-level functions taking a ``GameContext``, and they register with
+``guluvia.DIALOG_FACTORIES`` so map hotspots can open them via the same
+``_push_dialog`` mechanism the castle/pelor dialogs use.
+"""
+
+from __future__ import annotations
 
 import random
 from pathlib import Path
 from textwrap import wrap
+from typing import Optional
 
 import pygame
 
-from dialog import Dialog, Choice, rumor_choice, DialogNode
-from blacksmith import Blacksmith, gold_text
-from edrick import build_edrick_dialog
-from pelor import build_pelor_dialog
-from castle import build_castle_dialog
-
-from character import Character
 from character_creation import (
-    ABILITY_LABELS, BUTTON, BUTTON_DISABLED, CLASSES, GOLD, RESULT_QUIT, TEXT,
-    load_portraits,
+    ABILITY_LABELS, BUTTON, BUTTON_DISABLED, CLASSES, GOLD, TEXT,
 )
-from equipment import (
-    Armor, RationPack, Ring, Shield, Weapon, dagger, leather_armor, greataxe, mace,
-    quarterstaff,
-)
-from guluvia import Guluvia
-from party import Party
-from pause_menu import PauseMenu
-from savegame import GameState, SAVE_PATH
-from spell import SPELL_LIBRARY
+from dialog import Dialog, Choice, rumor_choice, DialogNode
+from equipment import RationPack, Ring, Armor, Shield, Weapon
+from guluvia import register_dialog
+from screens import Screen, Transition, NONE
+
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png"
 NPC_PORTRAITS = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
@@ -35,15 +43,6 @@ QUESTS = (
     "Procure Edrick Compra-Tudo no mercado. Ele está procurando ajuda e paga bem por isso.",
     "A Baronesa D'Hmiss precisa de ajuda com um problema em suas terras.",
     "Marten Cinta-Dourada paga bem por itens mágicos. Se você tiver algum, procure-o no mercado.",
-)
-
-RECRUITS = (
-    ("Aldric", "Paladin", "Paladino", 15, 10, 13, 8, 12, 14),
-    ("Celeste", "Cleric", "Clériga", 14, 8, 13, 10, 15, 12),
-    ("Faelan", "Rogue", "Ladino", 10, 15, 13, 14, 10, 10),
-    ("Isolde", "Wizard", "Maga", 8, 12, 13, 15, 14, 10),
-    ("Wulfgar", "Fighter", "Guerreiro", 15, 13, 14, 10, 12, 8),
-    ("Maeve", "Sorcerer", "Feiticeira", 10, 13, 14, 8, 12, 15),
 )
 
 THERON_INTRO = (
@@ -59,9 +58,7 @@ THERON_INTRO = (
     "posso fazer por você?",
 )
 THERON_RETURN = "O que posso fazer por você amigo?"
-NO_MORE_RUMORS = (
-    "Não sei de mais rumores. Volte outra hora e quem sabe terei mais coisas a lhe contar."
-)
+NO_MORE_RUMORS = "Não sei de mais rumores. Volte outra hora e quem sabe terei mais coisas a lhe contar."
 THERON_RUMORS = (
     "Uma jovem e valente guerreira chamada Aliegha foi vista recentemente nas aldeias próximas. Muitos dizem que ela carrega uma espada de rubi e é acompanhada por dois anões e um clérigo.   Alguns acreditam que ela é descendente Princesa Argenta.",
     "Muitos seres estranhos tem sido vistos nas redondezas da floresta ao norte. Essas criaturas dizem os sobreviventes que tem três cabeças, três braços e três pernas. Até agora cinco pessoas foram mortas pelas horríveis criaturas. Os fazendeiros reclamam que seu gado, galinhas e outros animais continuam desaparecendo e culpam essas criaturas.",
@@ -69,13 +66,7 @@ THERON_RUMORS = (
     "Metade do palácio de Lady Argenta está em ruínas, e muitos acreditam que foi por causa do mago da corte que acidentalmente causou a destruição.",
     "A Baronesa D'Hmiss parece estar em busca de ajuda para suas terras.",
 )
-THERON_NEXT = pygame.Rect(645, 680, 245, 50)
-THERON_OPTIONS = (
-    ("Hospedagem", pygame.Rect(370, 600, 370, 50)),
-    ("Rumores", pygame.Rect(795, 600, 370, 50)),
-    ("Equipamentos", pygame.Rect(370, 670, 370, 50)),
-    ("Nos vemos mais tarde", pygame.Rect(795, 670, 370, 50)),
-)
+
 AVELINE_INTRO = (
     "Olá aventureiro, se quiser uma boa comida e bebida e só falar comigo, "
     "e se quiser uma boa conversa também. Sei de muitas coisas por aqui"
@@ -89,15 +80,8 @@ AVELINE_RUMORS = (
     "Alguns viajantes dizem que Lady Argenta ainda pode estar viva e que o castelo esconde muitos segredos.",
     "Dizem também que um tesouro pode estar escondido nas ruínas do castelo, mas poucos tiveram coragem de procurar.",
 )
-AVELINE_SHOP = pygame.Rect(370, 475, 370, 50)
-AVELINE_RUMOR = pygame.Rect(795, 475, 370, 50)
-AVELINE_LEAVE = pygame.Rect(570, 600, 370, 50)
-AVELINE_PREVIOUS = pygame.Rect(370, 340, 50, 45)
-AVELINE_NEXT = pygame.Rect(1115, 340, 50, 45)
-AVELINE_RATIONS = pygame.Rect(370, 490, 795, 55)
-AVELINE_MORE_RUMORS = pygame.Rect(795, 600, 370, 50)
-AVELINE_BACK = pygame.Rect(370, 700, 245, 50)
 
+# Layout constants — unchanged from the original tavern.py.
 THERON = pygame.Rect(430, 100, 670, 785)
 AVELINE = pygame.Rect(95, 190, 280, 690)
 BOARD = pygame.Rect(1125, 0, 411, 805)
@@ -126,7 +110,6 @@ EQUIPMENT_SLOTS = (
     ("Arma", "weapon"), ("Armadura", "armor"), ("Escudo", "shield"),
     ("Anel esquerdo", "ring_left"), ("Anel direito", "ring_right"),
 )
-
 RECRUITMENT_REASONS = {
     "already_joined": "Já está no grupo",
     "charisma": "Carisma maior que o do herói",
@@ -135,435 +118,358 @@ RECRUITMENT_REASONS = {
 }
 
 
-class Tavern:
-    def __init__(self, window: pygame.Surface, hero: Character):
-        self.window = window
-        self.background = pygame.image.load(str(BACKGROUND)).convert()
-        self.city = Guluvia(window)
-        self.hero = hero
-        self.npc_portraits = {
-            name: pygame.transform.smoothscale(
-                pygame.image.load(str(NPC_PORTRAITS / f"{name}.png")).convert_alpha(),
-                DIALOGUE_PORTRAIT.size,
-            )
-            for name in ("Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss")
-        }
-        self.party = Party(hero)
-        self.recruits = []
-        portraits = {
-            name: (gender, image)
-            for gender, entries in load_portraits().items()
-            for name, image in entries
-        }
-        for name, char_class, label, str_, dex, con, int_, wis, cha in RECRUITS:
-            recruit = Character(name, char_class)
-            recruit.set_abilities(str_, dex, con, int_, wis, cha)
-            spells = {
-                "Isolde": ("light","ray_of_frost", "mage_hand", 
-                           "magic_missile", "mage_armor"),
-                "Maeve": ("light", "shocking_grasp", "sorcerous_burst",
-                          "burning_hands", "detect_magic", "prestidigitation"),
-                "Celeste": ("guidance", "sacred_flame", "thaumaturgy",
-                            "cure_light_wounds", "bless", "shield_of_faith", "guiding_bolt")
-            }
-            for spell_id in spells.get(name, ()):
-                recruit.learn_spell(SPELL_LIBRARY[spell_id])
-            if recruit.prepared_spell_limit:
-                recruit.prepare_spells([spell for spell in recruit.known_spells if spell.level > 0])
-            if name == "Faelan":
-                weapon = dagger()
-                armor = leather_armor()
-                recruit.add_item(weapon)
-                recruit.add_item(armor)
-                recruit.equip(weapon)
-                recruit.equip(armor)
-            elif name == "Wulfgar":
-                weapon = greataxe()
-                recruit.add_item(weapon)
-                recruit.equip(weapon)
-            elif name == "Maeve":
-                weapon = quarterstaff()
-                recruit.add_item(weapon)
-                recruit.equip(weapon)
-            elif name == "Isolde":
-                weapon = dagger()
-                recruit.add_item(weapon)
-                recruit.equip(weapon)
-            elif name == "Celeste":
-                weapon = mace()
-                armor = leather_armor()
-                recruit.add_item(weapon)
-                recruit.add_item(armor)
-                recruit.equip(weapon)
-                recruit.equip(armor)
-            if name not in portraits:
-                raise ValueError(f"Retrato não encontrado para {name}")
-            gender, recruit.portrait = portraits[name]
-            recruit.gender = "Male" if gender == "M" else "Female"
-            recruit.portrait_id = f"{gender}_{name}"
-            self.recruits.append((recruit, label))
-        self.accepted_quests = set()
-        self.panel = None
-        self.theron_dialog = None
-        self.theron_intro_seen = False
-        self.theron_rumors_heard = set()
-        self.aveline_dialog = None
-        self.aveline_intro_seen = False
-        self.aveline_member_index = 0
-        self.aveline_rumors_heard = set()
-        self.edrick_dialog = None
-        self.edrick_shop = None
-        self.edrick_mission_accepted = False
-        self.edrick_cellar_cleared = False
-        self.pelor_dialog = None
-        self.pelor_shop = None
-        self.castle_dialog = None
-        self.mere_quest_accepted = False
-        self.mere_quest_completed = False
-        self.palace_quest_accepted = False
-        self.palace_quest_completed = False
-        self.board_tab = "quests"
-        self.outside = False
-        self.blacksmith = None
-        self.result = None
-        self.game_over = False
-        self.pause = None
-        self.save_directory = SAVE_PATH.parent
-        self.save_slot = None
-        self.examined = None
-        self.details_scroll = 0
-        self.party_view = None
-        self.party_index = 0
-        self.party_scroll = 0
-        self.party_selected_item = None
-        self.party_target_index = None
-        self.party_message = ""
-        self.party_spell_selection = []
-        self._portrait_source = None
-        self._portrait_thumbnail = None
-        self.font = pygame.font.Font(None, 30)
-        self.small_font = pygame.font.Font(None, 25)
-        self.title_font = pygame.font.Font(None, 48)
+# ---------------------------------------------------------------------------
+# Shared drawing helpers — extracted from the old Tavern class so every
+# Screen in this module can use them without copy-pasting.
+# ---------------------------------------------------------------------------
+def _gold_text(amount: float) -> str:
+    return f"{amount:.4f}".rstrip("0").rstrip(".")
 
-    def build_theron_dialog(self):
-        hero = self.hero
-        heard = self.theron_rumors_heard
 
-        def _show_rumor(dialog):
-            text=dialog.message
-            dialog.message=""
-            dialog.set_lines([("Theron", text)])
+def _text(window, text, pos, font=None, color=TEXT, center=False):
+    surface = (font or pygame.font.Font(None, 30)).render(text, True, color)
+    rect = surface.get_rect(center=pos) if center else surface.get_rect(topleft=pos)
+    window.blit(surface, rect)
 
-        nodes = [
-            DialogNode("intro0",
-                    lines=[("Theron", THERON_INTRO[0].format(name=hero.name))],
-                    auto_next="intro1"),
-            DialogNode("intro1",
-                    lines=[(hero.name, THERON_INTRO[1].format(name=hero.name))],
-                    portrait=hero.portrait,
-                    auto_next="intro2"),
-            DialogNode("intro2",
-                    lines=[("Theron", THERON_INTRO[2])],
-                    auto_next="menu"),
-            DialogNode("menu",
-                    lines=[("Theron", THERON_RETURN)],
-                    choices=[
-                        Choice("Hospedagem", target="lodging"),
-                        rumor_choice("Rumores", THERON_RUMORS, heard,
-                            "rumor", NO_MORE_RUMORS),
-                        Choice("Equipamentos", target="equipment_placeholder"),
-                        Choice("Nos vemos mais tarde", target=None),
-                    ]),
-            DialogNode("lodging",
-                    lines=[("Theron", "Uma noite de hospedagem custará 1 peça de ouro por membro do grupo.")],
-                    choices=[Choice("Alugar quarto", target=self._theron_lodging),
-                        Choice("Voltar ao menu", target="menu"),
-                        Choice("Nos vemos mais tarde", target=None)]),
-            DialogNode("equipment_placeholder",
-                    lines=[("Theron", "Equipamentos: disponível futuramente.")],
-                    choices=[Choice("Voltar ao menu", target="menu"),
-                                Choice("Nos vemos mais tarde", target=None)]),           
-             DialogNode("rumor",
-                    lines=[],
-                    on_enter=_show_rumor,
-                    choices=[Choice("Voltar ao menu", target="menu"),
-                                Choice("Nos vemos mais tarde", target=None)]),
-        ]
-    
-        return Dialog(nodes, "intro0", self.background, default_portrait=self.npc_portraits["Theron"],
-                    host=self)
-    
-    def build_aveline_dialog(self):
-        def _show_rumor(dialog):
-            text = dialog.message
-            dialog.message = ""
-            dialog.set_lines([("Aveline", text)])
 
-        nodes = [
-            DialogNode("menu",
-                    lines=[("Aveline",
-                            AVELINE_RETURN if self.aveline_intro_seen else AVELINE_INTRO)],
-                    choices=[
-                        Choice("Comidas e bebidas", target="shop"),
-                        rumor_choice("Rumores", AVELINE_RUMORS,
-                                        self.aveline_rumors_heard,
-                                        "rumor", NO_MORE_RUMORS),
-                        Choice("Nos vemos mais tarde", target=None),
-                    ]),
-            DialogNode("shop",
-                    lines=[],                      # filled by on_enter below
-                    on_enter=self._aveline_shop_enter,
-                    choices=[
-                        Choice("<", target=self._aveline_prev_member),
-                        Choice(">", target=self._aveline_next_member),
-                        Choice("Comprar rações", target=self._aveline_buy_rations),
-                        Choice("Voltar", target="menu"),
-                    ]),
-            DialogNode("rumor",
-                    lines=[],
-                    on_enter=_show_rumor,
-                    choices=[Choice("Voltar", target="menu"), Choice("Nos vemos mais tarde", target=None)]),
-        ]
-        return Dialog(nodes, "menu", self.background, default_portrait=self.npc_portraits["Aveline"],
-                    host=self)
+def _button(window, rect, label, selected=False, font=None):
+    pygame.draw.rect(window, (130, 90, 40) if selected else BUTTON,
+                     rect, border_radius=6)
+    pygame.draw.rect(window, GOLD, rect, 2, border_radius=6)
+    _text(window, label, rect.center, font, center=True)
 
-    def _theron_lodging(self, dialog):
-        cost = len(self.party)
 
-        if self.party.total_gold() < cost:
-            dialog.set_lines([
-                (
-                    "Theron",
-                    f"A hospedagem custa {cost} peça(s) de ouro para o grupo inteiro. "
-                    "Vocês não possuem ouro suficiente."
-                )
-            ])
+# ---------------------------------------------------------------------------
+# Dialog builders — now module-level functions taking a GameContext.
+# They register with guluvia.DIALOG_FACTORIES at the bottom of this file.
+# ---------------------------------------------------------------------------
+def build_theron_dialog(ctx) -> Dialog:
+    hero = ctx.hero
+    heard = ctx.theron_rumors_heard
+
+    def _show_rumor(dialog):
+        text = dialog.message
+        dialog.message = ""
+        dialog.set_lines([("Theron", text)])
+
+    def _theron_lodging(dialog):
+        cost = len(ctx.party)
+        if ctx.party.total_gold() < cost:
+            dialog.set_lines([(
+                "Theron",
+                f"A hospedagem custa {cost} peça(s) de ouro para o grupo inteiro. "
+                "Vocês não possuem ouro suficiente."
+            )])
             return "lodging"
 
         remaining = cost
-        for member in self.party.members:
+        for member in ctx.party.members:
             contribution = min(max(member.gold, 0), remaining)
             member.gold -= contribution
             remaining -= contribution
             if remaining <= 0:
                 break
-
-        for member in self.party.members:
+        for member in ctx.party.members:
             member.long_rest()
-
-        dialog.set_lines([
-            (
-                "Theron",
-                f"Excelente. A hospedagem custou {cost} peça(s) de ouro. "
-                "Vocês descansam durante a noite e acordam totalmente recuperados."
-            )
-        ])
-
+        dialog.set_lines([(
+            "Theron",
+            f"Excelente. A hospedagem custou {cost} peça(s) de ouro. "
+            "Vocês descansam durante a noite e acordam totalmente recuperados."
+        )])
         return "lodging"
 
-    def _aveline_shop_enter(self, dialog):
-        member = self.party.members[self.aveline_member_index]
+    nodes = [
+        DialogNode("intro0",
+            lines=[("Theron", THERON_INTRO[0].format(name=hero.name))],
+            auto_next="intro1"),
+        DialogNode("intro1",
+            lines=[(hero.name, THERON_INTRO[1].format(name=hero.name))],
+            portrait=hero.portrait, auto_next="intro2"),
+        DialogNode("intro2",
+            lines=[("Theron", THERON_INTRO[2])],
+            auto_next="menu"),
+        DialogNode("menu",
+            lines=[("Theron", THERON_RETURN)],
+            choices=[
+                Choice("Hospedagem", target="lodging"),
+                rumor_choice("Rumores", THERON_RUMORS, heard, "rumor", NO_MORE_RUMORS),
+                Choice("Equipamentos", target="equipment_placeholder"),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+        DialogNode("lodging",
+            lines=[("Theron", "Uma noite de hospedagem custará 1 peça de ouro por membro do grupo.")],
+            choices=[
+                Choice("Alugar quarto", target=_theron_lodging),
+                Choice("Voltar ao menu", target="menu"),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+        DialogNode("equipment_placeholder",
+            lines=[("Theron", "Equipamentos: disponível futuramente.")],
+            choices=[
+                Choice("Voltar ao menu", target="menu"),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+        DialogNode("rumor",
+            lines=[],
+            on_enter=_show_rumor,
+            choices=[
+                Choice("Voltar ao menu", target="menu"),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+    ]
+
+    return Dialog(
+        nodes,
+        "menu" if ctx.theron_intro_seen else "intro0",
+        ctx.tavern_background,
+        default_portrait=ctx.npc_portraits["Theron"],
+        host=ctx,
+    )
+
+
+def build_aveline_dialog(ctx) -> Dialog:
+    def _show_rumor(dialog):
+        text = dialog.message
+        dialog.message = ""
+        dialog.set_lines([("Aveline", text)])
+
+    def _shop_enter(dialog):
+        member = ctx.party.members[ctx.aveline_member_index]
         rations = RationPack()
         dialog.set_lines([
             ("Aveline", "Escolha quem receberá os suprimentos."),
             ("Aveline", f"Integrante: {member.name}"),
-            ("Aveline", f"Ouro do grupo: {gold_text(self.party.total_gold())} po"),
-            ("Aveline", f"Rações (10) — {gold_text(rations.cost)} po | {rations.weight} lb"),
+            ("Aveline", f"Ouro do grupo: {_gold_text(ctx.party.total_gold())} po"),
+            ("Aveline", f"Rações (10) — {_gold_text(rations.cost)} po | {rations.weight} lb"),
         ] + ([("Aveline", dialog.message)] if dialog.message else []))
 
-    def _aveline_prev_member(self, dialog):
-        self.aveline_member_index = (self.aveline_member_index - 1) % len(self.party)
+    def _prev_member(dialog):
+        ctx.aveline_member_index = (ctx.aveline_member_index - 1) % len(ctx.party)
         dialog.message = ""
         return "shop"
 
-    def _aveline_next_member(self, dialog):
-        self.aveline_member_index = (self.aveline_member_index + 1) % len(self.party)
+    def _next_member(dialog):
+        ctx.aveline_member_index = (ctx.aveline_member_index + 1) % len(ctx.party)
         dialog.message = ""
         return "shop"
 
-    def _aveline_buy_rations(self, dialog):
-        member = self.party.members[self.aveline_member_index]
-        if self.party.purchase_item(RationPack(), member):
+    def _buy_rations(dialog):
+        member = ctx.party.members[ctx.aveline_member_index]
+        if ctx.party.purchase_item(RationPack(), member):
             dialog.message = f"Rações compradas para {member.name}."
         else:
             dialog.message = "Ouro do grupo insuficiente."
         return "shop"
 
-    def _aveline_next_rumor(self, dialog):
-        for rumor in AVELINE_RUMORS:
-            if rumor not in self.aveline_rumors_heard:
-                self.aveline_rumors_heard.add(rumor)
-                dialog.message = rumor
-                break
-        else:
-            dialog.message = NO_MORE_RUMORS
-        return "rumor"
+    nodes = [
+        DialogNode("menu",
+            lines=[("Aveline",
+                    AVELINE_RETURN if ctx.aveline_intro_seen else AVELINE_INTRO)],
+            choices=[
+                Choice("Comidas e bebidas", target="shop"),
+                rumor_choice("Rumores", AVELINE_RUMORS,
+                             ctx.aveline_rumors_heard, "rumor", NO_MORE_RUMORS),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+        DialogNode("shop",
+            lines=[],
+            on_enter=_shop_enter,
+            choices=[
+                Choice("<", target=_prev_member),
+                Choice(">", target=_next_member),
+                Choice("Comprar rações", target=_buy_rations),
+                Choice("Voltar", target="menu"),
+            ]),
+        DialogNode("rumor",
+            lines=[],
+            on_enter=_show_rumor,
+            choices=[
+                Choice("Voltar", target="menu"),
+                Choice("Nos vemos mais tarde", target=None),
+            ]),
+    ]
 
-    def text(self, text, pos, font=None, color=TEXT, center=False):
-        surface = (font or self.font).render(text, True, color)
-        rect = surface.get_rect(center=pos) if center else surface.get_rect(topleft=pos)
-        self.window.blit(surface, rect)
+    # Ensure ctx has the per-dialog state we need. (Lives on ctx rather than
+    # on a screen because Aveline's member index persists across re-opens.)
+    if not hasattr(ctx, "aveline_member_index"):
+        ctx.aveline_member_index = 0
 
-    def button(self, rect, label, selected=False):
-        pygame.draw.rect(self.window, (130, 90, 40) if selected else BUTTON,
-                         rect, border_radius=6)
-        pygame.draw.rect(self.window, GOLD, rect, 2, border_radius=6)
-        self.text(label, rect.center, center=True)
+    return Dialog(
+        nodes, "menu", ctx.tavern_background,
+        default_portrait=ctx.npc_portraits["Aveline"],
+        host=ctx,
+    )
+
+
+# ---------------------------------------------------------------------------
+# TavernScreen — the room itself.
+#
+# All of the old Tavern.draw_scene() "if outside: city.draw(); elif X: X.draw();
+# elif Y: ..." chain is gone. The manager handles that. TavernScreen just draws
+# the room and routes clicks to ``Transition.push(...)`` for each hotspot.
+# ---------------------------------------------------------------------------
+class TavernScreen(Screen):
+    tag = "tavern"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.font = pygame.font.Font(None, 30)
+        self.small_font = pygame.font.Font(None, 25)
+        self.title_font = pygame.font.Font(None, 48)
+
+    # --- drawing ---------------------------------------------------------
+    def draw(self, window: pygame.Surface) -> None:
+        window.blit(self.ctx.tavern_background, (0, 0))
+        info = pygame.Surface((440, 82), pygame.SRCALPHA)
+        info.fill((20, 14, 10, 220))
+        window.blit(info, (20, 20))
+        hero = self.ctx.hero
+        _text(window, f"{hero.name}  |  Carisma: {hero.charisma}", (35, 29))
+        _text(window,
+              f"Grupo: {len(self.ctx.party)}/6  |  Recrutas: "
+              f"{len(self.ctx.party) - 1}/{self.ctx.party.recruitment_limit}",
+              (35, 62), self.small_font)
+        # Exit is always available — no quest-acceptance gate.
+        _button(window, EXIT_BUTTON, "Sair da taverna")
+
+    # --- input -----------------------------------------------------------
+    def handle_event(self, event: pygame.event.Event) -> Transition:
+        if self.ctx.game_over:
+            return Transition.quit()
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            from adapters import PauseMenuScreen
+            return Transition.push(PauseMenuScreen(self.ctx))
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return NONE
+        # Exit hotspot — always available, no quest gate.
+        if EXIT_BUTTON.collidepoint(event.pos):
+            from guluvia import OutsideScreen
+            return Transition.replace(OutsideScreen(self.ctx))
+        if THERON.collidepoint(event.pos):
+            return self._open_dialog("theron", intro_flag=ctx_theron_intro)
+        if AVELINE.collidepoint(event.pos):
+            return self._open_dialog("aveline", intro_flag=ctx_aveline_intro)
+        if BOARD.collidepoint(event.pos):
+            return Transition.push(BoardScreen(self.ctx))
+        return NONE
+
+    def _open_dialog(self, name: str, intro_flag=None) -> Transition:
+        """Look up the dialog builder in ``guluvia.DIALOG_FACTORIES`` and push
+        a ``DialogScreen`` wrapping it. ``intro_flag`` is an optional callable
+        taking ``ctx`` that marks the intro as seen."""
+        from guluvia import DIALOG_FACTORIES
+        from adapters import DialogScreen
+        dialog = DIALOG_FACTORIES[name](self.ctx)
+        dialog.start_dialog()
+        if intro_flag is not None:
+            intro_flag(self.ctx)
+        return Transition.push(DialogScreen(self.ctx, dialog, tag=name))
+
+
+def ctx_theron_intro(ctx):
+    ctx.theron_intro_seen = True
+
+
+def ctx_aveline_intro(ctx):
+    ctx.aveline_intro_seen = True
+
+
+# ---------------------------------------------------------------------------
+# BoardScreen — the quest & recruit board modal.
+# Was: ``self.panel == "board"`` branch in Tavern.draw_panel + handle_event.
+# ---------------------------------------------------------------------------
+class BoardScreen(Screen):
+    tag = "board"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.tab = "quests"
+        self.font = pygame.font.Font(None, 30)
+        self.small_font = pygame.font.Font(None, 25)
+        self.title_font = pygame.font.Font(None, 48)
 
     @staticmethod
     def row_rect(index):
         return pygame.Rect(355, 330 + index * ROW_HEIGHT, 826, 62)
 
-    def draw(self):
-        self.draw_scene()
-        if self.pause is not None:
-            self.pause.draw()
-
-    def draw_scene(self):
-        if self.party_view is not None:
-            self.draw_party_view()
-            return
-        if self.examined is not None:
-            self.draw_recruit_details()
-            return
-        if self.theron_dialog is not None and self.theron_dialog.open:
-            self.theron_dialog.draw(self.window)
-            return
-        if self.aveline_dialog is not None and self.aveline_dialog.open:
-            self.aveline_dialog.draw(self.window)
-            return
-        if self.edrick_dialog is not None and self.edrick_dialog.open:
-            self.edrick_dialog.draw(self.window)
-            return
-        if self.edrick_shop is not None:
-            self.edrick_shop.draw()
-            self.draw_hero_portrait()
-            return
-        if self.pelor_dialog is not None and self.pelor_dialog.open:
-            self.pelor_dialog.draw(self.window)
-            return
-        if self.castle_dialog is not None and self.castle_dialog.open:
-            self.castle_dialog.draw(self.window)
-            return
-        if self.pelor_shop is not None:
-            self.pelor_shop.draw()
-            self.draw_hero_portrait()
-            return
-        if self.blacksmith is not None:
-            self.blacksmith.draw()
-            self.draw_hero_portrait()
-            return
-        if self.outside:
-            self.city.draw(self.hero_portrait_rect())
-            self.draw_hero_portrait()
-            return
-
-        self.window.blit(self.background, (0, 0))
-        info = pygame.Surface((440, 82), pygame.SRCALPHA)
-        info.fill((20, 14, 10, 220))
-        self.window.blit(info, (20, 20))
-        hero = self.hero
-        self.text(f"{hero.name}  |  Carisma: {hero.charisma}", (35, 29))
-        self.text(f"Grupo: {len(self.party)}/6  |  Recrutas: "
-                  f"{len(self.party) - 1}/{self.party.recruitment_limit}",
-                  (35, 62), self.small_font)
-        if self.accepted_quests:
-            self.button(EXIT_BUTTON, "Sair da taverna")
-        self.draw_hero_portrait()
-        if self.panel:
-            self.draw_panel()
-
-    def hero_portrait_rect(self):
-        return pygame.Rect(10, self.window.get_height() - 110, 100, 100)
-
-    def draw_hero_portrait(self):
-        rect = self.hero_portrait_rect()
-        if self.hero.portrait is not self._portrait_source:
-            self._portrait_source = self.hero.portrait
-            self._portrait_thumbnail = (
-                pygame.transform.smoothscale(self.hero.portrait, rect.size)
-                if self.hero.portrait is not None else None
-            )
-        if self._portrait_thumbnail is None:
-            pygame.draw.rect(self.window, BUTTON_DISABLED, rect)
-            self.text("Herói", rect.center, self.small_font, GOLD, True)
-        else:
-            self.window.blit(self._portrait_thumbnail, rect)
-        pygame.draw.rect(self.window, GOLD, rect, 2)
-
-    def draw_panel(self):
-        pygame.draw.rect(self.window, (20, 14, 10), PANEL, border_radius=8)
-        pygame.draw.rect(self.window, GOLD, PANEL, 2, border_radius=8)
-        self.button(CLOSE_BUTTON, "X")
-        if self.panel == "Aveline":
-            self.draw_aveline_dialogue()
-            return
-
-        self.text("Quadro de avisos", (355, 195), self.title_font, GOLD)
-        self.button(QUEST_TAB, "Missões", self.board_tab == "quests")
-        self.button(RECRUIT_TAB, "Recrutas", self.board_tab == "recruits")
-        if self.board_tab == "quests":
-            self.text("Clique para aceitar uma missão.", (355, 305), self.small_font)
+    def draw(self, window: pygame.Surface) -> None:
+        # Keep the tavern room visible behind the board panel.
+        window.blit(self.ctx.tavern_background, (0, 0))
+        pygame.draw.rect(window, (20, 14, 10), PANEL, border_radius=8)
+        pygame.draw.rect(window, GOLD, PANEL, 2, border_radius=8)
+        _button(window, CLOSE_BUTTON, "X")
+        _text(window, "Quadro de avisos", (355, 195), self.title_font, GOLD)
+        _button(window, QUEST_TAB, "Missões", self.tab == "quests", self.font)
+        _button(window, RECRUIT_TAB, "Recrutas", self.tab == "recruits", self.font)
+        if self.tab == "quests":
+            _text(window, "Clique para aceitar uma missão.", (355, 305), self.small_font)
             for index, quest in enumerate(QUESTS):
                 rect = self.row_rect(index)
-                accepted = quest in self.accepted_quests
-                pygame.draw.rect(self.window, BUTTON_DISABLED if accepted else BUTTON, rect)
-                self.text(quest, (rect.x + 15, rect.y + 19))
-                self.text("Aceita" if accepted else "Aceitar",
-                          (rect.right - 100, rect.y + 20), self.small_font, GOLD)
+                accepted = quest in self.ctx.accepted_quests
+                pygame.draw.rect(window, BUTTON_DISABLED if accepted else BUTTON, rect)
+                _text(window, quest, (rect.x + 15, rect.y + 19), self.font)
+                _text(window, "Aceita" if accepted else "Aceitar",
+                      (rect.right - 100, rect.y + 20), self.small_font, GOLD)
         else:
-            self.text(
-                f"Recrutas: {len(self.party) - 1}/{self.party.recruitment_limit}  |  "
-                f"Carisma máximo: {self.hero.charisma}",
-                (355, 305), self.small_font,
-            )
-            for index, (recruit, label) in enumerate(self.recruits):
+            _text(window,
+                  f"Recrutas: {len(self.ctx.party) - 1}/{self.ctx.party.recruitment_limit}  |  "
+                  f"Carisma máximo: {self.ctx.hero.charisma}",
+                  (355, 305), self.small_font)
+            for index, (recruit, label) in enumerate(self.ctx.recruits):
                 rect = self.row_rect(index)
-                pygame.draw.rect(self.window, BUTTON, rect)
-                self.text(f"{recruit.name} — {label}  |  Nível {recruit.level}"
-                          f"  |  Carisma {recruit.charisma}",
-                          (rect.x + 15, rect.y + 19))
-                self.text("Examinar",
-                          (rect.right - 160, rect.y + 20), self.small_font, GOLD)
-        self.text("X para fechar", (355, 785), self.small_font)
+                pygame.draw.rect(window, BUTTON, rect)
+                _text(window,
+                      f"{recruit.name} — {label}  |  Nível {recruit.level}  |  "
+                      f"Carisma {recruit.charisma}",
+                      (rect.x + 15, rect.y + 19), self.font)
+                _text(window, "Examinar",
+                      (rect.right - 160, rect.y + 20), self.small_font, GOLD)
+        _text(window, "X para fechar", (355, 785), self.small_font)
 
-    def draw_dialogue_portrait(self, portrait):
-        if portrait is None:
-            pygame.draw.rect(self.window, BUTTON_DISABLED, DIALOGUE_PORTRAIT)
-            self.text("Herói", DIALOGUE_PORTRAIT.center, self.small_font, GOLD, True)
+    def handle_event(self, event: pygame.event.Event) -> Transition:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return Transition.pop()
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return NONE
+        pos = event.pos
+        if CLOSE_BUTTON.collidepoint(pos):
+            return Transition.pop()
+        if QUEST_TAB.collidepoint(pos):
+            self.tab = "quests"
+            return NONE
+        if RECRUIT_TAB.collidepoint(pos):
+            self.tab = "recruits"
+            return NONE
+        if self.tab == "quests":
+            for index, quest in enumerate(QUESTS):
+                if self.row_rect(index).collidepoint(pos):
+                    self.ctx.accepted_quests.add(quest)
+                    break
         else:
-            if portrait.get_size() != DIALOGUE_PORTRAIT.size:
-                portrait = pygame.transform.smoothscale(portrait, DIALOGUE_PORTRAIT.size)
-            self.window.blit(portrait, DIALOGUE_PORTRAIT)
-        pygame.draw.rect(self.window, GOLD, DIALOGUE_PORTRAIT, 2)
+            for index, entry in enumerate(self.ctx.recruits):
+                if self.row_rect(index).collidepoint(pos):
+                    # Push the recruit details screen on top of the board.
+                    return Transition.push(RecruitDetailsScreen(self.ctx, entry))
+        return NONE
 
-    def open_theron_dialogue(self):
-        self.theron_dialog = self.build_theron_dialog() 
-        self.theron_dialog.start_dialog(
-            "menu" if self.theron_intro_seen else "intro0")
-        self.theron_intro_seen = True
 
-    def open_aveline_dialogue(self):
-        self.aveline_dialog = self.build_aveline_dialog()
-        self.aveline_dialog.start_dialog("menu")
-        self.aveline_intro_seen = True
+# ---------------------------------------------------------------------------
+# RecruitDetailsScreen — examine a recruit and possibly recruit them.
+# Was: ``self.examined = entry`` branch in Tavern.draw_scene + handle_event.
+# ---------------------------------------------------------------------------
+class RecruitDetailsScreen(Screen):
+    tag = "recruit_details"
 
-    def open_edrick_dialogue(self):
-        self.edrick_dialog = build_edrick_dialog(self)
-        self.edrick_dialog.start_dialog()
+    def __init__(self, ctx, entry):
+        super().__init__(ctx)
+        self.recruit, self.label = entry
+        self.scroll = 0
+        self.font = pygame.font.Font(None, 30)
+        self.small_font = pygame.font.Font(None, 25)
+        self.title_font = pygame.font.Font(None, 48)
 
-    def open_pelor_dialogue(self):
-        self.pelor_dialog = build_pelor_dialog(self)
-        self.pelor_dialog.start_dialog()
-
-    def open_castle_dialogue(self):
-        self.castle_dialog = build_castle_dialog(self)
-        self.castle_dialog.start_dialog()
-
-    def open_edrick_shop(self):
-        self.edrick_shop = Blacksmith(self.window, self.party)
-
-    def recruit_detail_lines(self, recruit):
+    def detail_lines(self):
+        recruit = self.recruit
         lines = [
             "Equipamentos:",
             f"  Arma: {recruit.equipped_weapon or 'Nenhuma'}",
@@ -589,41 +495,35 @@ class Tavern:
             lines.append("  Nenhum")
         return [part for line in lines for part in (wrap(line, 100) or [""])]
 
-    def max_details_scroll(self):
-        if self.examined is None:
-            return 0
+    def max_scroll(self):
         visible = DETAILS_LIST.height // DETAILS_LINE_HEIGHT
-        return max(0, len(self.recruit_detail_lines(self.examined[0])) - visible)
+        return max(0, len(self.detail_lines()) - visible)
 
-    def draw_details_background(self):
-        background = (self.blacksmith.background if self.blacksmith is not None else
-                      self.city.background if self.outside else self.background)
-        self.window.blit(background, (0, 0))
-        overlay = pygame.Surface(self.window.get_size(), pygame.SRCALPHA)
+    def draw_details_background(self, window):
+        window.blit(self.ctx.tavern_background, (0, 0))
+        overlay = pygame.Surface(window.get_size(), pygame.SRCALPHA)
         overlay.fill((20, 14, 10, 240))
-        self.window.blit(overlay, (0, 0))
+        window.blit(overlay, (0, 0))
 
-    def draw_character_summary(self, recruit, label):
+    def draw_character_summary(self, window, recruit, label):
         if recruit.portrait is None:
-            pygame.draw.rect(self.window, BUTTON_DISABLED, (100, 120, 300, 300))
-            self.text("Sem retrato", (250, 270), self.font, GOLD, True)
+            pygame.draw.rect(window, BUTTON_DISABLED, (100, 120, 300, 300))
+            _text(window, "Sem retrato", (250, 270), self.font, GOLD, True)
         else:
-            self.window.blit(recruit.portrait, (100, 120))
-        pygame.draw.rect(self.window, GOLD, (100, 120, 300, 300), 2)
-
-        self.text(recruit.name, (440, 90), self.title_font, GOLD)
-        self.text(f"{label}  |  Nível {recruit.level}", (440, 140))
+            window.blit(recruit.portrait, (100, 120))
+        pygame.draw.rect(window, GOLD, (100, 120, 300, 300), 2)
+        _text(window, recruit.name, (440, 90), self.title_font, GOLD)
+        _text(window, f"{label}  |  Nível {recruit.level}", (440, 140), self.font)
         gender = {"Male": "Masculino", "Female": "Feminino"}.get(recruit.gender, "Não definido")
-        self.text(f"Gênero: {gender}  |  Alinhamento: {recruit.alignment or 'Não definido'}",
-                  (440, 180), self.small_font)
-        self.text("Atributos", (440, 230), self.font, GOLD)
+        _text(window, f"Gênero: {gender}  |  Alinhamento: {recruit.alignment or 'Não definido'}",
+              (440, 180), self.small_font)
+        _text(window, "Atributos", (440, 230), self.font, GOLD)
         for index, (ability, ability_label) in enumerate(ABILITY_LABELS.items()):
             score = getattr(recruit, ability)
             modifier = recruit.get_ability_modifier(ability)
-            self.text(f"{ability_label}: {score} ({modifier:+d})",
-                      (440, 270 + index * 40))
-
-        self.text("Combate e recursos", (900, 230), self.font, GOLD)
+            _text(window, f"{ability_label}: {score} ({modifier:+d})",
+                  (440, 270 + index * 40), self.font)
+        _text(window, "Combate e recursos", (900, 230), self.font, GOLD)
         stats = (
             f"Pontos de vida: {recruit.current_hp}/{recruit.max_hp}",
             f"Classe de armadura: {recruit.get_armor_class()}",
@@ -635,39 +535,89 @@ class Tavern:
             f"Ouro: {recruit.gold} po",
         )
         for index, stat in enumerate(stats):
-            self.text(stat, (900, 270 + index * 34), self.small_font)
+            _text(window, stat, (900, 270 + index * 34), self.small_font)
 
-    def draw_recruit_details(self):
-        recruit, label = self.examined
-        self.draw_details_background()
-        self.draw_character_summary(recruit, label)
-        pygame.draw.rect(self.window, BUTTON_DISABLED, DETAILS_LIST)
-        pygame.draw.rect(self.window, GOLD, DETAILS_LIST, 2)
-        previous_clip = self.window.get_clip()
-        self.window.set_clip(DETAILS_LIST.inflate(-12, -8))
+    def draw(self, window: pygame.Surface) -> None:
+        self.draw_details_background(window)
+        self.draw_character_summary(window, self.recruit, self.label)
+        pygame.draw.rect(window, BUTTON_DISABLED, DETAILS_LIST)
+        pygame.draw.rect(window, GOLD, DETAILS_LIST, 2)
+        previous_clip = window.get_clip()
+        window.set_clip(DETAILS_LIST.inflate(-12, -8))
         visible = DETAILS_LIST.height // DETAILS_LINE_HEIGHT
-        lines = self.recruit_detail_lines(recruit)
-        for index, line in enumerate(lines[self.details_scroll:self.details_scroll + visible]):
-            self.text(line, (DETAILS_LIST.x + 15,
-                             DETAILS_LIST.y + 8 + index * DETAILS_LINE_HEIGHT),
-                      self.small_font)
-        self.window.set_clip(previous_clip)
-        self.text("Roda do mouse ou setas: rolar ficha", (100, 863), self.small_font)
-        reason = self.party.recruitment_error(recruit)
-        self.text(RECRUITMENT_REASONS[reason] if reason else "Disponível para recrutamento",
-                  (DETAILS_RECRUIT.centerx, 883), self.small_font, GOLD, True)
-        self.button(DETAILS_BACK, "Voltar")
+        lines = self.detail_lines()
+        for index, line in enumerate(lines[self.scroll:self.scroll + visible]):
+            _text(window, line,
+                  (DETAILS_LIST.x + 15, DETAILS_LIST.y + 8 + index * DETAILS_LINE_HEIGHT),
+                  self.small_font)
+        window.set_clip(previous_clip)
+        _text(window, "Roda do mouse ou setas: rolar ficha", (100, 863), self.small_font)
+        reason = self.ctx.party.recruitment_error(self.recruit)
+        _text(window,
+              RECRUITMENT_REASONS[reason] if reason else "Disponível para recrutamento",
+              (DETAILS_RECRUIT.centerx, 883), self.small_font, GOLD, True)
+        _button(window, DETAILS_BACK, "Voltar")
         if reason is None:
-            self.button(DETAILS_RECRUIT, "Recrutar")
+            _button(window, DETAILS_RECRUIT, "Recrutar")
         else:
-            pygame.draw.rect(self.window, BUTTON_DISABLED, DETAILS_RECRUIT, border_radius=6)
-            self.text("Recrutar", DETAILS_RECRUIT.center, color=(120, 110, 100), center=True)
+            pygame.draw.rect(window, BUTTON_DISABLED, DETAILS_RECRUIT, border_radius=6)
+            _text(window, "Recrutar", DETAILS_RECRUIT.center, color=(120, 110, 100), center=True)
+
+    def handle_event(self, event: pygame.event.Event) -> Transition:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            return Transition.pop()
+        if event.type == pygame.MOUSEWHEEL:
+            self.scroll = max(0, min(self.max_scroll(), self.scroll - event.y))
+        elif event.type == pygame.KEYDOWN and event.key in (pygame.K_UP, pygame.K_DOWN):
+            step = -1 if event.key == pygame.K_UP else 1
+            self.scroll = max(0, min(self.max_scroll(), self.scroll + step))
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if DETAILS_BACK.collidepoint(event.pos):
+                return Transition.pop()
+            if DETAILS_RECRUIT.collidepoint(event.pos):
+                self.ctx.party.add_member(self.recruit)
+                return Transition.pop()
+        return NONE
+
+
+# ---------------------------------------------------------------------------
+# PartyViewScreen — character sheet / equipment / spell preparation.
+# Was: ``self.party_view`` branch in Tavern.draw_scene + handle_event.
+#
+# ``mode`` replaces the old ``party_view`` string: one of
+# ``"character"`` | ``"equipment"`` | ``"spells"``.
+# ---------------------------------------------------------------------------
+class PartyViewScreen(Screen):
+    tag = "party_view"
+
+    def __init__(self, ctx, mode: str = "character"):
+        super().__init__(ctx)
+        self.mode = mode
+        self.member_index = 0
+        self.scroll = 0
+        self.selected_item = None
+        self.target_index: Optional[int] = None
+        self.message = ""
+        self.spell_selection = []
+        self.font = pygame.font.Font(None, 30)
+        self.small_font = pygame.font.Font(None, 25)
+        self.title_font = pygame.font.Font(None, 48)
+        if mode == "spells":
+            self.open_spell_mode()
+
+    # --- helpers ---------------------------------------------------------
+    @property
+    def character(self):
+        return self.ctx.party.members[self.member_index]
+
+    def list_rect(self):
+        return BACKPACK_LIST if self.mode == "equipment" else DETAILS_LIST
 
     def backpack_rows(self):
-        character = self.party.members[self.party_index]
+        character = self.character
         equipped = [getattr(character, f"equipped_{slot}") for _, slot in EQUIPMENT_SLOTS]
         items = [item for item in character.inventory
-                 if not any(item is equipped_item for equipped_item in equipped)]
+                 if not any(item is e for e in equipped)]
         rows = []
         for item in items:
             label = str(item)
@@ -677,21 +627,21 @@ class Tavern:
         return rows
 
     def party_lines(self):
-        character = self.party.members[self.party_index]
-        if self.party_view == "equipment":
+        character = self.character
+        if self.mode == "equipment":
             return [line for _, line in self.backpack_rows()] or ["Mochila vazia"]
-        if self.party_view == "spells":
-            return [f"[{'X' if spell in self.party_spell_selection else ' '}] "
-                    f"{spell.name} (nível {spell.level})"
-                    for spell in self.party_spell_candidates()] or ["Nenhuma magia disponível"]
+        if self.mode == "spells":
+            return ([f"[{'X' if s in self.spell_selection else ' '}] "
+                     f"{s.name} (nível {s.level})"
+                     for s in self.spell_candidates()] or ["Nenhuma magia disponível"])
         lines = ["Magias conhecidas:"]
-        lines.extend(f"  {spell.name}" for spell in character.known_spells)
+        lines.extend(f"  {s.name}" for s in character.known_spells)
         if not character.known_spells:
             lines.append("  Nenhuma")
         if character.prepared_spell_limit:
             lines.append(f"Magias preparadas: {len(character.prepared_spells)}/{character.prepared_spell_limit}")
-            lines.extend(f"  {spell.name}" for spell in character.prepared_spells)
-            lines.extend(f"  {spell.name} (sempre preparada)" for spell in character.always_prepared_spells)
+            lines.extend(f"  {s.name}" for s in character.prepared_spells)
+            lines.extend(f"  {s.name} (sempre preparada)" for s in character.always_prepared_spells)
         lines.append("Espaços de magia:")
         if character.spell_slots:
             lines.extend(f"  Nível {level}: {count}"
@@ -700,413 +650,284 @@ class Tavern:
             lines.append("  Nenhum")
         return [part for line in lines for part in (wrap(line, 100) or [""])]
 
-    def party_spell_candidates(self):
-        character = self.party.members[self.party_index]
-        return [spell for spell in character.known_spells
-                if spell.level > 0 and spell not in character.always_prepared_spells]
+    def spell_candidates(self):
+        character = self.character
+        return [s for s in character.known_spells
+                if s.level > 0 and s not in character.always_prepared_spells]
 
-    def open_party_spells(self):
-        character = self.party.members[self.party_index]
-        self.party_view = "spells"
-        self.party_scroll = 0
-        self.party_spell_selection = character.prepared_spells.copy()
-        self.party_message = ""
-
-    def party_list_rect(self):
-        return BACKPACK_LIST if self.party_view == "equipment" else DETAILS_LIST
-
-    def max_party_scroll(self):
-        visible = self.party_list_rect().height // DETAILS_LINE_HEIGHT
+    def max_scroll(self):
+        visible = self.list_rect().height // DETAILS_LINE_HEIGHT
         return max(0, len(self.party_lines()) - visible)
 
-    def draw_party_view(self):
-        character = self.party.members[self.party_index]
-        self.draw_details_background()
-        if self.party_view == "character":
-            label = next((label for label, name in CLASSES if name == character.char_class),
-                         character.char_class)
-            self.draw_character_summary(character, label)
-        elif self.party_view == "equipment":
-            self.text(f"Equipamentos — {character.name}", (100, 90), self.title_font, GOLD)
-            for index, (label, slot) in enumerate(EQUIPMENT_SLOTS):
-                item = getattr(character, f"equipped_{slot}")
-                self.text(f"{label}: {item or 'Nenhum'}", (100, 210 + index * 65))
-            self.text("Mochila", (780, 150), self.font, GOLD)
-        else:
-            self.text(f"Preparar magias — {character.name}", (100, 90), self.title_font, GOLD)
-            self.text(f"Selecionadas: {len(self.party_spell_selection)}/{character.prepared_spell_limit}",
-                      (100, 160))
-            self.text("Clique nas magias conhecidas para selecionar; confirme as alterações.",
-                      (100, 210), self.small_font)
-            self.text("Trocas: descanso longo (mago/clérigo/paladino/patrulheiro);",
-                      (100, 250), self.small_font)
-            self.text("feiticeiro: ao subir de nível.", (100, 280), self.small_font)
-            for index, line in enumerate(wrap(self.party_message, 90)):
-                self.text(line, (100, 350 + index * 30), self.small_font, GOLD)
+    def open_spell_mode(self):
+        self.mode = "spells"
+        self.scroll = 0
+        self.spell_selection = self.character.prepared_spells.copy()
+        self.message = ""
 
-        rect = self.party_list_rect()
-        pygame.draw.rect(self.window, BUTTON_DISABLED, rect)
-        pygame.draw.rect(self.window, GOLD, rect, 2)
-        previous_clip = self.window.get_clip()
-        self.window.set_clip(rect.inflate(-12, -8))
-        visible = rect.height // DETAILS_LINE_HEIGHT
-        rows = self.backpack_rows() if self.party_view == "equipment" else []
-        for index, line in enumerate(self.party_lines()[self.party_scroll:self.party_scroll + visible]):
-            if self.party_view == "equipment":
-                row_index = self.party_scroll + index
-                if row_index < len(rows) and rows[row_index][0] is self.party_selected_item:
-                    pygame.draw.rect(self.window, BUTTON,
-                                     (rect.x + 8, rect.y + 5 + index * DETAILS_LINE_HEIGHT,
-                                      rect.width - 16, DETAILS_LINE_HEIGHT))
-            self.text(line, (rect.x + 15, rect.y + 8 + index * DETAILS_LINE_HEIGHT),
-                      self.small_font)
-        self.window.set_clip(previous_clip)
-        if self.party_view == "equipment":
-            self.draw_party_item_actions()
-        self.text("Roda do mouse ou setas: rolar", (100, 863), self.small_font)
-        self.button(DETAILS_BACK, "Sair" if self.party_view == "character" else "Voltar")
-        if self.party_view == "character":
-            self.button(PARTY_EQUIPMENT, "Equipamentos")
-            if character.prepared_spell_limit:
-                self.button(PARTY_SPELLS, "Magias")
-        elif self.party_view == "spells":
-            self.button(PARTY_EQUIPMENT, "Confirmar")
-        if len(self.party) > 1:
-            self.button(PARTY_PREVIOUS, "<")
-            self.button(PARTY_NEXT, ">")
-            self.text(f"{self.party_index + 1}/{len(self.party)}",
-                      (768, PARTY_PREVIOUS.centery), self.font, GOLD, True)
+    def clear_selection(self):
+        self.selected_item = None
+        self.target_index = None
+        self.message = ""
 
-    def draw_party_item_actions(self):
-        for index, line in enumerate(wrap(self.party_message, 58)):
-            self.text(line, (100, 520 + index * 25), self.small_font, GOLD)
-        item = self.party_selected_item
-        if item is None:
-            self.text("Clique em um item da mochila.", (100, 590), self.small_font)
-            return
-        for index, line in enumerate(wrap(f"Selecionado: {item}", 52)):
-            self.text(line, (100, 575 + index * 25), self.small_font, GOLD)
-        if self.party_target_index is not None:
-            target = self.party.members[self.party_target_index]
-            self.text(f"Alvo: {target.name}", (315, 752), self.small_font, GOLD, True)
-            self.button(TARGET_PREVIOUS, "<")
-            self.button(TARGET_NEXT, ">")
-            self.button(TARGET_CONFIRM, "Confirmar")
-            self.button(TARGET_CANCEL, "Cancelar")
-        elif isinstance(item, Ring):
-            self.button(PARTY_ACTION, "Anel esquerdo")
-            self.button(RING_RIGHT_BUTTON, "Anel direito")
-        elif isinstance(item, (Weapon, Armor, Shield)):
-            self.button(PARTY_ACTION, "Equipar")
-        elif getattr(item, "consumable", False) and callable(getattr(item, "use", None)):
-            self.button(PARTY_ACTION, "Usar")
-        else:
-            self.text("Este item não pode ser equipado ou usado.", (100, 650), self.small_font)
-
-    def clear_party_selection(self):
-        self.party_selected_item = None
-        self.party_target_index = None
-        self.party_message = ""
-
-    def apply_party_item(self, slot=None):
-        character = self.party.members[self.party_index]
-        item = self.party_selected_item
+    def apply_item(self, slot=None):
+        character = self.character
+        item = self.selected_item
         try:
-            if self.party_target_index is not None:
-                target = self.party.members[self.party_target_index]
+            if self.target_index is not None:
+                target = self.ctx.party.members[self.target_index]
                 message = character.use_inventory_item(item, target)
             else:
-                previous_weapon, previous_shield = character.equipped_weapon, character.equipped_shield
+                prev_weapon, prev_shield = character.equipped_weapon, character.equipped_shield
                 character.equip(item, slot)
                 message = f"{item} equipado."
-                if previous_shield is not None and character.equipped_shield is None:
+                if prev_shield is not None and character.equipped_shield is None:
                     message += " Escudo desequipado."
-                elif previous_weapon is not None and character.equipped_weapon is None:
+                elif prev_weapon is not None and character.equipped_weapon is None:
                     message += " Arma desequipada."
         except (TypeError, ValueError) as exc:
-            self.party_message = f"Não foi possível usar o item: {exc}"
+            self.message = f"Não foi possível usar o item: {exc}"
             return
-        self.clear_party_selection()
-        self.party_message = message
-        self.party_scroll = min(self.party_scroll, self.max_party_scroll())
+        self.clear_selection()
+        self.message = message
+        self.scroll = min(self.scroll, self.max_scroll())
 
-    def handle_party_event(self, event):
+    # --- drawing ---------------------------------------------------------
+    def draw_details_background(self, window):
+        window.blit(self.ctx.tavern_background, (0, 0))
+        overlay = pygame.Surface(window.get_size(), pygame.SRCALPHA)
+        overlay.fill((20, 14, 10, 240))
+        window.blit(overlay, (0, 0))
+
+    def draw_character_summary(self, window, character, label):
+        # Same as RecruitDetailsScreen.draw_character_summary; duplicated
+        # rather than extracted to keep this file self-contained.
+        if character.portrait is None:
+            pygame.draw.rect(window, BUTTON_DISABLED, (100, 120, 300, 300))
+            _text(window, "Sem retrato", (250, 270), self.font, GOLD, True)
+        else:
+            window.blit(character.portrait, (100, 120))
+        pygame.draw.rect(window, GOLD, (100, 120, 300, 300), 2)
+        _text(window, character.name, (440, 90), self.title_font, GOLD)
+        _text(window, f"{label}  |  Nível {character.level}", (440, 140), self.font)
+        gender = {"Male": "Masculino", "Female": "Feminino"}.get(character.gender, "Não definido")
+        _text(window, f"Gênero: {gender}  |  Alinhamento: {character.alignment or 'Não definido'}",
+              (440, 180), self.small_font)
+        _text(window, "Atributos", (440, 230), self.font, GOLD)
+        for index, (ability, ability_label) in enumerate(ABILITY_LABELS.items()):
+            score = getattr(character, ability)
+            modifier = character.get_ability_modifier(ability)
+            _text(window, f"{ability_label}: {score} ({modifier:+d})",
+                  (440, 270 + index * 40), self.font)
+        _text(window, "Combate e recursos", (900, 230), self.font, GOLD)
+        stats = (
+            f"Pontos de vida: {character.current_hp}/{character.max_hp}",
+            f"Classe de armadura: {character.get_armor_class()}",
+            f"Bônus base de ataque: {character.base_attack_bonus:+d}",
+            f"Fortitude: {character.fortitude_save:+d}",
+            f"Reflexos: {character.reflex_save:+d}",
+            f"Vontade: {character.will_save:+d}",
+            f"Experiência: {character.experience} XP",
+            f"Ouro: {character.gold} po",
+        )
+        for index, stat in enumerate(stats):
+            _text(window, stat, (900, 270 + index * 34), self.small_font)
+
+    def draw_item_actions(self, window):
+        for index, line in enumerate(wrap(self.message, 58)):
+            _text(window, line, (100, 520 + index * 25), self.small_font, GOLD)
+        item = self.selected_item
+        if item is None:
+            _text(window, "Clique em um item da mochila.", (100, 590), self.small_font)
+            return
+        for index, line in enumerate(wrap(f"Selecionado: {item}", 52)):
+            _text(window, line, (100, 575 + index * 25), self.small_font, GOLD)
+        if self.target_index is not None:
+            target = self.ctx.party.members[self.target_index]
+            _text(window, f"Alvo: {target.name}", (315, 752), self.small_font, GOLD, True)
+            _button(window, TARGET_PREVIOUS, "<")
+            _button(window, TARGET_NEXT, ">")
+            _button(window, TARGET_CONFIRM, "Confirmar")
+            _button(window, TARGET_CANCEL, "Cancelar")
+        elif isinstance(item, Ring):
+            _button(window, PARTY_ACTION, "Anel esquerdo")
+            _button(window, RING_RIGHT_BUTTON, "Anel direito")
+        elif isinstance(item, (Weapon, Armor, Shield)):
+            _button(window, PARTY_ACTION, "Equipar")
+        elif getattr(item, "consumable", False) and callable(getattr(item, "use", None)):
+            _button(window, PARTY_ACTION, "Usar")
+        else:
+            _text(window, "Este item não pode ser equipado ou usado.", (100, 650), self.small_font)
+
+    def draw(self, window: pygame.Surface) -> None:
+        character = self.character
+        self.draw_details_background(window)
+        if self.mode == "character":
+            label = next((l for l, name in CLASSES if name == character.char_class),
+                         character.char_class)
+            self.draw_character_summary(window, character, label)
+        elif self.mode == "equipment":
+            _text(window, f"Equipamentos — {character.name}", (100, 90), self.title_font, GOLD)
+            for index, (label, slot) in enumerate(EQUIPMENT_SLOTS):
+                item = getattr(character, f"equipped_{slot}")
+                _text(window, f"{label}: {item or 'Nenhum'}", (100, 210 + index * 65), self.font)
+            _text(window, "Mochila", (780, 150), self.font, GOLD)
+        else:  # spells
+            _text(window, f"Preparar magias — {character.name}", (100, 90), self.title_font, GOLD)
+            _text(window,
+                  f"Selecionadas: {len(self.spell_selection)}/{character.prepared_spell_limit}",
+                  (100, 160), self.font)
+            _text(window, "Clique nas magias conhecidas para selecionar; confirme as alterações.",
+                  (100, 210), self.small_font)
+            _text(window, "Trocas: descanso longo (mago/clérigo/paladino/patrulheiro);",
+                  (100, 250), self.small_font)
+            _text(window, "feiticeiro: ao subir de nível.", (100, 280), self.small_font)
+            for index, line in enumerate(wrap(self.message, 90)):
+                _text(window, line, (100, 350 + index * 30), self.small_font, GOLD)
+
+        rect = self.list_rect()
+        pygame.draw.rect(window, BUTTON_DISABLED, rect)
+        pygame.draw.rect(window, GOLD, rect, 2)
+        previous_clip = window.get_clip()
+        window.set_clip(rect.inflate(-12, -8))
+        visible = rect.height // DETAILS_LINE_HEIGHT
+        rows = self.backpack_rows() if self.mode == "equipment" else []
+        for index, line in enumerate(self.party_lines()[self.scroll:self.scroll + visible]):
+            if self.mode == "equipment":
+                row_index = self.scroll + index
+                if row_index < len(rows) and rows[row_index][0] is self.selected_item:
+                    pygame.draw.rect(window, BUTTON,
+                                     (rect.x + 8, rect.y + 5 + index * DETAILS_LINE_HEIGHT,
+                                      rect.width - 16, DETAILS_LINE_HEIGHT))
+            _text(window, line,
+                  (rect.x + 15, rect.y + 8 + index * DETAILS_LINE_HEIGHT),
+                  self.small_font)
+        window.set_clip(previous_clip)
+        if self.mode == "equipment":
+            self.draw_item_actions(window)
+        _text(window, "Roda do mouse ou setas: rolar", (100, 863), self.small_font)
+        _button(window, DETAILS_BACK, "Sair" if self.mode == "character" else "Voltar")
+        if self.mode == "character":
+            _button(window, PARTY_EQUIPMENT, "Equipamentos")
+            if character.prepared_spell_limit:
+                _button(window, PARTY_SPELLS, "Magias")
+        elif self.mode == "spells":
+            _button(window, PARTY_EQUIPMENT, "Confirmar")
+        if len(self.ctx.party) > 1:
+            _button(window, PARTY_PREVIOUS, "<")
+            _button(window, PARTY_NEXT, ">")
+            _text(window, f"{self.member_index + 1}/{len(self.ctx.party)}",
+                  (768, PARTY_PREVIOUS.centery), self.font, GOLD, True)
+
+    # --- input -----------------------------------------------------------
+    def handle_event(self, event: pygame.event.Event) -> Transition:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            if self.mode == "character":
+                return Transition.pop()
+            self.mode = "character"
+            self.scroll = 0
+            self.clear_selection()
+            return NONE
         if event.type == pygame.MOUSEWHEEL:
-            self.party_scroll = max(0, min(self.max_party_scroll(),
-                                           self.party_scroll - event.y))
+            self.scroll = max(0, min(self.max_scroll(), self.scroll - event.y))
         elif event.type == pygame.KEYDOWN and event.key in (pygame.K_UP, pygame.K_DOWN):
             step = -1 if event.key == pygame.K_UP else 1
-            self.party_scroll = max(0, min(self.max_party_scroll(), self.party_scroll + step))
+            self.scroll = max(0, min(self.max_scroll(), self.scroll + step))
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if DETAILS_BACK.collidepoint(event.pos):
-                self.party_view = None if self.party_view == "character" else "character"
-                self.party_scroll = 0
-                self.clear_party_selection()
-            elif self.party_view == "character" and PARTY_EQUIPMENT.collidepoint(event.pos):
-                self.party_view = "equipment"
-                self.party_scroll = 0
-                self.clear_party_selection()
-            elif (self.party_view == "character" and PARTY_SPELLS.collidepoint(event.pos)
-                  and self.party.members[self.party_index].prepared_spell_limit):
-                self.open_party_spells()
-            elif self.party_view == "spells" and PARTY_EQUIPMENT.collidepoint(event.pos):
-                character = self.party.members[self.party_index]
-                try:
-                    character.prepare_spells(self.party_spell_selection)
-                except ValueError as exc:
-                    self.party_message = f"Não foi possível preparar magias: {exc}"
-                else:
-                    self.party_message = "Magias preparadas."
-            elif len(self.party) > 1 and (PARTY_PREVIOUS.collidepoint(event.pos)
-                                          or PARTY_NEXT.collidepoint(event.pos)):
-                step = -1 if PARTY_PREVIOUS.collidepoint(event.pos) else 1
-                self.party_index = (self.party_index + step) % len(self.party)
-                self.party_scroll = 0
-                self.clear_party_selection()
-                if self.party_view == "spells":
-                    if self.party.members[self.party_index].prepared_spell_limit:
-                        self.open_party_spells()
-                    else:
-                        self.party_view = "character"
-            elif self.party_view == "equipment":
-                self.handle_backpack_click(event.pos)
-            elif self.party_view == "spells" and DETAILS_LIST.inflate(-12, -8).collidepoint(event.pos):
-                relative = (event.pos[1] - DETAILS_LIST.y - 8) // DETAILS_LINE_HEIGHT
-                index = relative + self.party_scroll
-                candidates = self.party_spell_candidates()
-                if 0 <= relative < DETAILS_LIST.height // DETAILS_LINE_HEIGHT and index < len(candidates):
-                    spell = candidates[index]
-                    if spell in self.party_spell_selection:
-                        self.party_spell_selection.remove(spell)
-                    else:
-                        self.party_spell_selection.append(spell)
-                    self.party_message = ""
+            return self._handle_click(event.pos)
+        return NONE
 
-    def handle_backpack_click(self, pos):
+    def _handle_click(self, pos) -> Transition:
+        if DETAILS_BACK.collidepoint(pos):
+            if self.mode == "character":
+                return Transition.pop()
+            self.mode = "character"
+            self.scroll = 0
+            self.clear_selection()
+            return NONE
+        if self.mode == "character" and PARTY_EQUIPMENT.collidepoint(pos):
+            self.mode = "equipment"
+            self.scroll = 0
+            self.clear_selection()
+            return NONE
+        if (self.mode == "character" and PARTY_SPELLS.collidepoint(pos)
+                and self.character.prepared_spell_limit):
+            self.open_spell_mode()
+            return NONE
+        if self.mode == "spells" and PARTY_EQUIPMENT.collidepoint(pos):
+            try:
+                self.character.prepare_spells(self.spell_selection)
+                self.message = "Magias preparadas."
+            except ValueError as exc:
+                self.message = f"Não foi possível preparar magias: {exc}"
+            return NONE
+        if len(self.ctx.party) > 1 and (PARTY_PREVIOUS.collidepoint(pos) or PARTY_NEXT.collidepoint(pos)):
+            step = -1 if PARTY_PREVIOUS.collidepoint(pos) else 1
+            self.member_index = (self.member_index + step) % len(self.ctx.party)
+            self.scroll = 0
+            self.clear_selection()
+            if self.mode == "spells":
+                if self.character.prepared_spell_limit:
+                    self.open_spell_mode()
+                else:
+                    self.mode = "character"
+            return NONE
+        if self.mode == "equipment":
+            self._handle_backpack_click(pos)
+            return NONE
+        if self.mode == "spells" and DETAILS_LIST.inflate(-12, -8).collidepoint(pos):
+            relative = (pos[1] - DETAILS_LIST.y - 8) // DETAILS_LINE_HEIGHT
+            index = relative + self.scroll
+            candidates = self.spell_candidates()
+            if (0 <= relative < DETAILS_LIST.height // DETAILS_LINE_HEIGHT
+                    and index < len(candidates)):
+                spell = candidates[index]
+                if spell in self.spell_selection:
+                    self.spell_selection.remove(spell)
+                else:
+                    self.spell_selection.append(spell)
+                self.message = ""
+            return NONE
+        return NONE
+
+    def _handle_backpack_click(self, pos):
         if BACKPACK_LIST.inflate(-12, -8).collidepoint(pos):
             relative = (pos[1] - BACKPACK_LIST.y - 8) // DETAILS_LINE_HEIGHT
             rows = self.backpack_rows()
-            index = relative + self.party_scroll
-            if 0 <= relative < BACKPACK_LIST.height // DETAILS_LINE_HEIGHT and index < len(rows):
-                self.clear_party_selection()
-                self.party_selected_item = rows[index][0]
+            index = relative + self.scroll
+            if (0 <= relative < BACKPACK_LIST.height // DETAILS_LINE_HEIGHT
+                    and index < len(rows)):
+                self.clear_selection()
+                self.selected_item = rows[index][0]
             return
-        item = self.party_selected_item
+        item = self.selected_item
         if item is None:
             return
-        if self.party_target_index is not None:
+        if self.target_index is not None:
             if TARGET_PREVIOUS.collidepoint(pos) or TARGET_NEXT.collidepoint(pos):
                 step = -1 if TARGET_PREVIOUS.collidepoint(pos) else 1
-                self.party_target_index = (self.party_target_index + step) % len(self.party)
+                self.target_index = (self.target_index + step) % len(self.ctx.party)
             elif TARGET_CANCEL.collidepoint(pos):
-                self.party_target_index = None
+                self.target_index = None
             elif TARGET_CONFIRM.collidepoint(pos):
-                self.apply_party_item()
+                self.apply_item()
         elif isinstance(item, Ring):
             if PARTY_ACTION.collidepoint(pos):
-                self.apply_party_item("ring_left")
+                self.apply_item("ring_left")
             elif RING_RIGHT_BUTTON.collidepoint(pos):
-                self.apply_party_item("ring_right")
+                self.apply_item("ring_right")
         elif isinstance(item, (Weapon, Armor, Shield)) and PARTY_ACTION.collidepoint(pos):
-            self.apply_party_item()
+            self.apply_item()
         elif (getattr(item, "consumable", False) and callable(getattr(item, "use", None))
               and PARTY_ACTION.collidepoint(pos)):
-            self.party_target_index = self.party_index
-            if len(self.party) == 1:
-                self.apply_party_item()
+            self.target_index = self.member_index
+            if len(self.ctx.party) == 1:
+                self.apply_item()
 
-    def handle_details_event(self, event):
-        if event.type == pygame.MOUSEWHEEL:
-            self.details_scroll = max(0, min(self.max_details_scroll(),
-                                             self.details_scroll - event.y))
-        elif event.type == pygame.KEYDOWN:
-            if event.key in (pygame.K_UP, pygame.K_DOWN):
-                step = -1 if event.key == pygame.K_UP else 1
-                self.details_scroll = max(0, min(self.max_details_scroll(),
-                                                 self.details_scroll + step))
-        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if DETAILS_BACK.collidepoint(event.pos):
-                self.examined = None
-            elif DETAILS_RECRUIT.collidepoint(event.pos):
-                recruit, _ = self.examined
-                self.party.add_member(recruit)
 
-    def handle_event(self, event):
-        # Verifica se o jogo terminou (Game Over)
-        if self.game_over:
-            self.result = RESULT_QUIT
-            return
-        if event.type == pygame.QUIT:
-            self.result = RESULT_QUIT
-            return
-        
-        if event.type == pygame.QUIT:
-            self.result = RESULT_QUIT
-            return
-        if self.pause is not None:
-            self.pause.handle_event(event)
-            return
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-            self.pause = PauseMenu(self)
-            return
-        if self.party_view is not None:
-            self.handle_party_event(event)
-            return
-        if self.examined is not None:
-            self.handle_details_event(event)
-            return
-
-        # NEW: Theron dialog owns input while open
-        if self.theron_dialog is not None and self.theron_dialog.open:
-            if self.theron_dialog.handle_event(event) == "closed":
-                self.theron_dialog = None
-            return
-
-        # NEW: Aveline dialog owns input while open
-        if self.aveline_dialog is not None and self.aveline_dialog.open:
-            if self.aveline_dialog.handle_event(event) == "closed":
-                self.aveline_dialog = None
-            return
-
-        if self.edrick_dialog is not None and self.edrick_dialog.open:
-            if self.edrick_dialog.handle_event(event) == "closed":
-                self.edrick_dialog = None
-                if self.edrick_shop is None:
-                    #No shop queued, return to plaza
-                    self.city.set_screen("plaza")
-            return 
-        if self.edrick_shop is not None:
-            if self.edrick_shop.handle_event(event) == "exit":
-                self.edrick_shop = None
-                self.city.set_screen("plaza")
-            return
-        if self.pelor_dialog is not None and self.pelor_dialog.open:
-            if self.pelor_dialog.handle_event(event) == "closed":
-                self.pelor_dialog = None
-                if self.pelor_shop is None:
-                    self.city.set_screen("plaza")
-            return
-        if self.pelor_shop is not None:
-            if self.pelor_shop.handle_event(event) == "exit":
-                self.pelor_shop = None
-                self.city.set_screen("plaza")
-            return
-
-        # NEW: Castle dialog owns input while open
-        if self.castle_dialog is not None and self.castle_dialog.open:
-            if self.castle_dialog.handle_event(event) == "closed":
-                self.castle_dialog = None
-            return
-
-        if ((self.outside or not self.panel) and event.type == pygame.MOUSEBUTTONDOWN
-                and event.button == 1 and self.hero_portrait_rect().collidepoint(event.pos)):
-            self.party_view = "character"
-            self.party_index = 0
-            self.party_scroll = 0
-            return
-        if self.blacksmith is not None:
-            if self.blacksmith.handle_event(event) == "exit":
-                self.blacksmith = None
-            return
-        if self.outside:
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                location = self.city.handle_click(event.pos)
-                if location == "tavern":
-                    self.outside = False
-                elif location == "shop":
-                    self.blacksmith = Blacksmith(self.window, self.party)
-                elif self.city.screen=="edrick" and self.edrick_dialog is None:
-                    self.open_edrick_dialogue()
-                elif self.city.screen == "pelor" and self.pelor_dialog is None:
-                    self.open_pelor_dialogue()
-                elif self.city.screen == "castle" and self.castle_dialog is None:
-                    self.open_castle_dialogue()
-            return
-        if self.panel:
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if CLOSE_BUTTON.collidepoint(event.pos):
-                    self.panel = None
-                elif self.panel == "board":
-                    self.handle_board_click(event.pos)
-            return
-        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
-            return
-        if self.accepted_quests and EXIT_BUTTON.collidepoint(event.pos):
-            self.outside = True
-        elif THERON.collidepoint(event.pos):
-            self.open_theron_dialogue()
-        elif AVELINE.collidepoint(event.pos):
-            self.open_aveline_dialogue()
-        elif BOARD.collidepoint(event.pos):
-            self.panel = "board"
-
-    def handle_board_click(self, pos):
-        if QUEST_TAB.collidepoint(pos):
-            self.board_tab = "quests"
-        elif RECRUIT_TAB.collidepoint(pos):
-            self.board_tab = "recruits"
-        elif self.board_tab == "quests":
-            for index, quest in enumerate(QUESTS):
-                if self.row_rect(index).collidepoint(pos):
-                    self.accepted_quests.add(quest)
-                    break
-        else:
-            for index, entry in enumerate(self.recruits):
-                if self.row_rect(index).collidepoint(pos):
-                    self.examined = entry
-                    self.details_scroll = 0
-                    break
-
-    def game_state(self):
-        location = ("blacksmith" if self.blacksmith is not None else
-                    self.city.screen if self.outside else "tavern")
-        return GameState(self.hero, self.party, self.recruits, self.accepted_quests,
-                         location, self.theron_intro_seen, self.aveline_intro_seen,
-                         set(self.theron_rumors_heard), set(self.aveline_rumors_heard),
-                         self.edrick_mission_accepted, self.edrick_cellar_cleared)
-
-    def apply_state(self, state):
-        self.hero = state.hero
-        self.party = state.party
-        self.recruits = state.recruits
-        self.accepted_quests = state.accepted_quests
-        self.theron_intro_seen = state.theron_intro_seen
-        self.theron_rumors_heard = set(state.theron_rumors_heard)
-        self.aveline_dialog = None
-        self.aveline_intro_seen = state.aveline_intro_seen
-        self.aveline_rumors_heard = set(state.aveline_rumors_heard)
-        self.edrick_dialog = None
-        self.edrick_shop = None
-        self.edrick_mission_accepted = state.edrick_mission_accepted
-        self.edrick_cellar_cleared = state.edrick_cellar_cleared
-        self.outside = state.location in ("outside", "blacksmith", "plaza", "county", "edrick", "pelor")
-        self.city.set_screen(state.location if state.location in ("plaza", "county", "edrick", "pelor")
-                             else "outside")
-        self.blacksmith = (Blacksmith(self.window, self.party)
-                           if state.location == "blacksmith" else None)
-        self.city.message = ""
-        self.panel = None
-        self.theron_dialog = None
-        self.examined = None
-        self.party_view = None
-        self.party_index = 0
-        self.party_scroll = 0
-        self.clear_party_selection()
-        self.board_tab = "quests"
-        self.details_scroll = 0
-        if state.location == "edrick":
-            self.open_edrick_dialogue()
-
-    def run(self):
-        self.result = None
-        self.pause = None
-        clock = pygame.time.Clock()
-        while self.result is None:
-            self.draw()
-            pygame.display.flip()
-            for event in pygame.event.get():
-                self.handle_event(event)
-                if self.result is not None:
-                    break
-            clock.tick(60)
-        return self.result
+# ---------------------------------------------------------------------------
+# Register dialogs with guluvia so map hotspots and TavernScreen both go
+# through the same ``DIALOG_FACTORIES`` registry.
+# ---------------------------------------------------------------------------
+register_dialog("theron", build_theron_dialog)
+register_dialog("aveline", build_aveline_dialog)

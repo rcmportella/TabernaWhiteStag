@@ -9,11 +9,12 @@ from savegame import SaveError, load_game, save_game, slot_exists, slot_path
 from save_slots import SlotSelector
 
 RESULT_MENU = "menu"
-BOX = pygame.Rect(448, 240, 640, 550)
+BOX = pygame.Rect(448, 240, 640, 625)
 SAVE_BUTTON = pygame.Rect(568, 330, 400, 55)
 LOAD_BUTTON = pygame.Rect(568, 405, 400, 55)
-MAIN_BUTTON = pygame.Rect(568, 480, 400, 55)
-RESUME_BUTTON = pygame.Rect(568, 555, 400, 55)
+PARTY_BUTTON = pygame.Rect(568, 480, 400, 55)
+MAIN_BUTTON = pygame.Rect(568, 555, 400, 55)
+RESUME_BUTTON = pygame.Rect(568, 630, 400, 55)
 YES_BUTTON = pygame.Rect(488, 520, 160, 55)
 NO_BUTTON = pygame.Rect(688, 520, 160, 55)
 CANCEL_BUTTON = pygame.Rect(888, 520, 160, 55)
@@ -46,16 +47,17 @@ class PauseMenu:
         if self.mode == "menu":
             self.button(SAVE_BUTTON, "Salvar")
             self.button(LOAD_BUTTON, "Carregar")
+            self.button(PARTY_BUTTON, "Grupo")
             self.button(MAIN_BUTTON, "Tela Principal")
             self.button(RESUME_BUTTON, "Continuar")
             if self.tavern.save_slot is not None:
-                self.tavern.text(f"Slot atual: {self.tavern.save_slot}", (768, 630),
+                self.tavern.text(f"Slot atual: {self.tavern.save_slot}", (768, 695),
                                  self.tavern.small_font, GOLD, True)
             if self.message:
                 lines = [line for part in self.message.splitlines()
                          for line in (wrap(part, 66) or [""])]
                 for index, line in enumerate(lines[:4]):
-                    self.tavern.text(line, (768, 655 + index * 26),
+                    self.tavern.text(line, (768, 720 + index * 26),
                                      self.tavern.small_font, TEXT, True)
             return
         prompts = {
@@ -143,6 +145,8 @@ class PauseMenu:
                 self.select_slots("save_slots")
             elif LOAD_BUTTON.collidepoint(event.pos):
                 self.select_slots("load_slots")
+            elif PARTY_BUTTON.collidepoint(event.pos):
+                return "party"
             elif MAIN_BUTTON.collidepoint(event.pos):
                 self.mode = "main"
             elif RESUME_BUTTON.collidepoint(event.pos):

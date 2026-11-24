@@ -1,0 +1,35 @@
+{
+  "map_size": [
+    1536,
+    1024
+  ],
+  "hotspots": [
+    {
+      "label": "Estatua",
+      "rect": [
+        764,
+        544,
+        181,
+        341
+      ]
+    },
+    {
+      "label": "Taverna",
+      "rect": [
+        0,
+        63,
+        467,
+        923
+      ]
+    },
+    {
+      "label": "Loja de Armas",
+      "rect": [
+        1249,
+        554,
+        283,
+        420
+      ]
+    }
+  ]
+}

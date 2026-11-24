@@ -1,147 +1,436 @@
-"""City map and locations reserved for future interactions."""
+"""City map and county map screens.
+
+Three screen types in the game:
+  1. **Map screens** (this file) — full-screen location views with clickable
+     hotspots. Navigation is purely hotspot-driven: click a hotspot to
+     ``Transition.replace`` (move to another map) or ``Transition.push``
+     (open a dialog/shop on top). No back button.
+  2. **Dialog/shop screens** (adapters.py) — Theron, Aveline, Edrick, Pelor,
+     Castle, Blacksmith, Store. These are pushed on top of a map screen and
+     ``Transition.pop`` back to it when closed.
+  3. **CountyScreen** (unique) — like a map screen but also tracks the
+     player's current position (``ctx.county_location``) and computes travel
+     time between locations. Clicking the current location enters it;
+     clicking a different one shows a travel confirmation.
+
+To add a new town/location: add a ``MapScreen`` subclass, register it in
+``LOCATION_FACTORIES``, and add a ``Hotspot`` on whatever map leads to it.
+"""
+
+from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable, Optional
 
 import pygame
 
 from character_creation import BUTTON, GOLD, TEXT
+from screens import Screen, Transition, NONE
+
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
-BACKGROUND = BACKGROUND_DIR / "Guluvia.png"
 MAP_SIZE = (1536, 1024)
 COUNTY_SIZE = (1024, 1536)
-BACK_BUTTON = pygame.Rect(1255, 940, 250, 52)
-LOCATIONS = {
-    "tavern": ("Taverna", pygame.Rect(0, 60, 460, 900)),
-    "shop": ("Loja de armas e armaduras", pygame.Rect(1270, 520, 266, 445)),
-    "pelor": ("Templo", pygame.Rect(970, 320, 300, 385)),
-    "statue": ("Estátua", pygame.Rect(805, 560, 95, 235)),
-    "castle": ("Castelo", pygame.Rect(700, 0, 490, 260)),
-}
-PLAZA_LOCATIONS = {
-    "edrick": ("Loja de Edrick", pygame.Rect(650, 575, 490, 220)),
-    "market": ("Mercado", pygame.Rect(0, 520, 325, 210)),
-    "county": ("Saída da cidade", pygame.Rect(1250, 490, 135, 220)),
-    "pelor": ("Templo de Pelor", pygame.Rect(560, 120, 420, 500)),
-}
-COUNTY_LOCATIONS = {
-    "plaza": ("Guluvia (Galluovia)", pygame.Rect(435, 655, 200, 80)),
-    "thorold": ("Thorold", pygame.Rect(245, 300, 110, 100)),
-    "mere": ("Mere", pygame.Rect(700, 470, 90, 90)),
-    "onsau": ("ON'Sau", pygame.Rect(150, 560, 110, 100)),
-    "deadmule": ("Dead Mule", pygame.Rect(360, 885, 110, 100)),
-    "velorso": ("Velorso", pygame.Rect(700, 1125, 120, 110)),
-    "silver_palace": ("Palace of the Silver Princess", pygame.Rect(120, 160, 160, 140)),
-}
-SCREENS = {
-    "outside": ("Guluvia.png", MAP_SIZE, LOCATIONS),
-    "plaza": ("PlazadeGuluvia.png", MAP_SIZE, PLAZA_LOCATIONS),
-    "county": ("CondadodeGuluvia.png", COUNTY_SIZE, COUNTY_LOCATIONS),
-    "edrick": ("LojadoEdrick.png", MAP_SIZE, {}),
-    "pelor": ("TemplodePelor.png", MAP_SIZE, {}),
-    "castle": ("CastleGuluvia.png", MAP_SIZE, {}),
-    "thorold": ("Thorold.png", MAP_SIZE, {}),
-    "mere": ("MereHaunted.png", MAP_SIZE, {}),
-    "onsau": ("ONSau.png", MAP_SIZE, {}),
-    "deadmule": ("DeadMule.png", MAP_SIZE, {}),
-    "velorso": ("Velorso.png", MAP_SIZE, {}),
-
-    "silver_palace": ("PalaceOfTheSilverPrincess.png", MAP_SIZE, {}),
-}
 
 
-class Guluvia:
-    def __init__(self, window):
-        self.window = window
-        self.screen = "outside"
-        self._backgrounds = {}
-        self.font = pygame.font.Font(None, 30)
-        self.message = ""
+# ---------------------------------------------------------------------------
+# Hotspot — a clickable rectangle on a map that produces a Transition.
+# ---------------------------------------------------------------------------
+class Hotspot:
+    __slots__ = ("label", "rect", "on_click", "message")
 
-    def set_screen(self, screen):
-        if screen not in SCREENS:
-            raise ValueError(f"Tela de Guluvia desconhecida: {screen}")
-        self.screen = screen
-        self.message = ""
+    def __init__(self, label: str, rect: pygame.Rect,
+                 on_click: Optional[Callable] = None, message: str = ""):
+        self.label = label
+        self.rect = rect
+        self.on_click = on_click
+        self.message = message
 
-    def image_rect(self):
-        width, height = self.window.get_size()
-        if self.screen != "county":
-            return self.window.get_rect()
-        scale = min(width / COUNTY_SIZE[0], height / COUNTY_SIZE[1])
-        size = (round(COUNTY_SIZE[0] * scale), round(COUNTY_SIZE[1] * scale))
-        return pygame.Rect((0, 0), size).move((width - size[0]) // 2,
-                                               (height - size[1]) // 2)
+    def click(self, ctx) -> Transition:
+        if self.on_click is None:
+            ctx.map_message = self.message or f"{self.label}: disponível futuramente."
+            return NONE
+        return self.on_click(ctx)
 
+
+# --- hotspot factory helpers ----------------------------------------------
+def _to(tag: str) -> Callable:
+    """Navigate to another map screen (replace)."""
+    def factory(ctx):
+        return Transition.replace(LOCATION_FACTORIES[tag](ctx))
+    return factory
+
+
+def _push_dialog(factory_name: str) -> Callable:
+    """Open a dialog on top of the current map (push)."""
+    def factory(ctx):
+        dialog = DIALOG_FACTORIES[factory_name](ctx)
+        from adapters import DialogScreen
+        return Transition.push(DialogScreen(ctx, dialog, tag=factory_name))
+    return factory
+
+
+def _push_blacksmith(ctx) -> Transition:
+    from adapters import BlacksmithScreen
+    return Transition.push(BlacksmithScreen(ctx))
+
+
+# ---------------------------------------------------------------------------
+# MapScreen — base class for type 1 (hotspot-driven) screens.
+#
+# No back button. Navigation is entirely via hotspots. Subclasses just
+# declare BACKGROUND_FILE, MAP_SIZE, and HOTSPOTS.
+# ---------------------------------------------------------------------------
+class MapScreen(Screen):
+    BACKGROUND_FILE: str = ""
+    MAP_SIZE: tuple = MAP_SIZE
+    HOTSPOTS: list = []
+
+    _backgrounds: dict = {}   # class-level cache shared across instances
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        if not hasattr(ctx, "map_message"):
+            ctx.map_message = ""
+        self.message = ctx.map_message
+
+    # --- background ------------------------------------------------------
     @property
-    def background(self):
-        if self.screen not in self._backgrounds:
-            filename = SCREENS[self.screen][0]
-            image = pygame.image.load(str(BACKGROUND_DIR / filename)).convert()
+    def background(self) -> pygame.Surface:
+        key = (self.BACKGROUND_FILE, self.ctx.window.get_size())
+        if key not in MapScreen._backgrounds:
+            image = pygame.image.load(str(BACKGROUND_DIR / self.BACKGROUND_FILE)).convert()
             rect = self.image_rect()
-            background = pygame.Surface(self.window.get_size())
-            background.fill((20, 14, 10))
-            background.blit(pygame.transform.smoothscale(image, rect.size), rect)
-            self._backgrounds[self.screen] = background
-        return self._backgrounds[self.screen]
+            surface = pygame.Surface(self.ctx.window.get_size())
+            surface.fill((20, 14, 10))
+            surface.blit(pygame.transform.smoothscale(image, rect.size), rect)
+            MapScreen._backgrounds[key] = surface
+        return MapScreen._backgrounds[key]
 
-    def back_button_rect(self):
-        width, height = self.window.get_size()
-        return pygame.Rect(round(BACK_BUTTON.x * width / MAP_SIZE[0]),
-                           round(BACK_BUTTON.y * height / MAP_SIZE[1]),
-                           round(BACK_BUTTON.width * width / MAP_SIZE[0]),
-                           round(BACK_BUTTON.height * height / MAP_SIZE[1]))
+    def image_rect(self) -> pygame.Rect:
+        width, height = self.ctx.window.get_size()
+        scale = min(width / self.MAP_SIZE[0], height / self.MAP_SIZE[1])
+        size = (round(self.MAP_SIZE[0] * scale), round(self.MAP_SIZE[1] * scale))
+        return pygame.Rect((0, 0), size).move(
+            (width - size[0]) // 2, (height - size[1]) // 2)
 
-    def location_at(self, pos):
+    # --- interaction helpers --------------------------------------------
+    def hotspot_at(self, pos) -> Optional[Hotspot]:
         image_rect = self.image_rect()
         if not image_rect.collidepoint(pos):
             return None
-        _, size, locations = SCREENS[self.screen]
-        map_pos = ((pos[0] - image_rect.x) * size[0] / image_rect.width,
-                   (pos[1] - image_rect.y) * size[1] / image_rect.height)
-        return next((key for key, (_, rect) in locations.items()
-                     if rect.collidepoint(map_pos)), None)
+        map_pos = (
+            (pos[0] - image_rect.x) * self.MAP_SIZE[0] / image_rect.width,
+            (pos[1] - image_rect.y) * self.MAP_SIZE[1] / image_rect.height,
+        )
+        return next((h for h in self.HOTSPOTS if h.rect.collidepoint(map_pos)), None)
 
-    def draw(self, hover_exclusion=None):
-        self.window.blit(self.background, (0, 0))
+    # --- drawing ---------------------------------------------------------
+    def draw(self, window: pygame.Surface) -> None:
+        window.blit(self.background, (0, 0))
         mouse_pos = pygame.mouse.get_pos()
-        location = (None if hover_exclusion and hover_exclusion.collidepoint(mouse_pos)
-                    else self.location_at(mouse_pos))
-        locations = SCREENS[self.screen][2]
-        name = locations[location][0] if location else ""
-        label = self.message if not name or self.message.startswith(f"{name}:") else name
-        if label:
-            text = self.font.render(label, True, TEXT if location else GOLD)
-            rect = text.get_rect(midtop=(self.window.get_width() // 2, 20))
-            panel = rect.inflate(24, 16)
-            pygame.draw.rect(self.window, (20, 14, 10), panel, border_radius=6)
-            pygame.draw.rect(self.window, GOLD, panel, 2, border_radius=6)
-            self.window.blit(text, rect)
-        if self.screen in ("plaza", "edrick", "pelor"):
-            rect = self.back_button_rect()
-            pygame.draw.rect(self.window, BUTTON, rect, border_radius=6)
-            pygame.draw.rect(self.window, GOLD, rect, 2, border_radius=6)
-            if self.screen == "plaza":
-                label = "Voltar a Guluvia"
-            else:
-                label = "Voltar à praça"
-            text = self.font.render(label, True, TEXT)
-            self.window.blit(text, text.get_rect(center=rect.center))
+        hovered = self.hotspot_at(mouse_pos)
+        if hovered and not self.message:
+            self._draw_label(window, hovered.label)
+        elif self.message:
+            self._draw_label(window, self.message, color=GOLD)
+        # Subclasses (CountyScreen) can override _draw_extras to add markers.
+        self._draw_extras(window)
 
-    def handle_click(self, pos):
-        if self.screen in ("plaza", "edrick", "pelor") and self.back_button_rect().collidepoint(pos):
-            self.set_screen("outside" if self.screen == "plaza" else "plaza")
-            return False
-        location = self.location_at(pos)
-        if self.screen == "outside" and location in ("tavern", "shop"):
-            self.message = ""
-            return location
-        if location=="statue":
-            self.set_screen("plaza")
-            return False
-        if location in SCREENS:
-            self.set_screen(location)
-            return False
-        if location is not None:
-            self.message = f"{SCREENS[self.screen][2][location][0]}: disponível futuramente."
-        return False
+    def _draw_extras(self, window: pygame.Surface) -> None:
+        """Hook for subclasses to draw location markers, highlights, etc."""
+        pass
+
+    def _draw_label(self, window, text, color=TEXT):
+        font = pygame.font.Font(None, 30)
+        surface = font.render(text, True, color)
+        rect = surface.get_rect(midtop=(window.get_width() // 2, 20))
+        panel = rect.inflate(24, 16)
+        pygame.draw.rect(window, (20, 14, 10), panel, border_radius=6)
+        pygame.draw.rect(window, GOLD, panel, 2, border_radius=6)
+        window.blit(surface, rect)
+
+    # --- input -----------------------------------------------------------
+    def handle_event(self, event: pygame.event.Event) -> Transition:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            from adapters import PauseMenuScreen
+            return Transition.push(PauseMenuScreen(self.ctx))
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            hotspot = self.hotspot_at(event.pos)
+            if hotspot is not None:
+                self.message = ""
+                self.ctx.map_message = ""
+                return hotspot.click(self.ctx)
+        return NONE
+
+
+# ---------------------------------------------------------------------------
+# Town screens — type 1 map screens within the town of Guluvia.
+# ---------------------------------------------------------------------------
+class OutsideScreen(MapScreen):
+    """The streets of Guluvia town. Hotspots lead to the tavern, blacksmith,
+    temple, plaza, castle, or out of town to the county map."""
+    tag = "outside"
+    BACKGROUND_FILE = "Guluvia.png"
+
+    HOTSPOTS = [
+        Hotspot("Praça da Estátua", pygame.Rect(764, 544, 181, 341),
+            on_click=_to("plaza")),
+        Hotspot("Taverna do Cervo Branco", pygame.Rect(0, 63, 467, 923),
+            on_click=lambda ctx: Transition.replace(_tavern_screen(ctx))),
+        Hotspot("Loja de Armas e Armaduras", pygame.Rect(1249, 554, 283, 420),
+            on_click=_push_blacksmith),
+    ]
+
+
+
+class PlazaScreen(MapScreen):
+    """The plaza of Guluvia. Hotspots lead to Edrick's shop, the market, the
+    temple, or out of town to the county map."""
+    tag = "plaza"
+    BACKGROUND_FILE = "PlazadeGuluvia.png"
+
+    HOTSPOTS = [
+        Hotspot("Loja do Edrick", pygame.Rect(698, 599, 442, 237),
+            on_click=_push_dialog("edrick")),
+        Hotspot("Loja de Magica", pygame.Rect(11, 551, 309, 293),
+            message="Loja de Magica: disponível futuramente."),
+        Hotspot("Templo de Pelor", pygame.Rect(612, 230, 425, 357),
+            on_click=_push_dialog("pelor")),
+        Hotspot("Castelo de Guluvia", pygame.Rect(237, 51, 367, 198),
+            on_click=_push_dialog("castle")),
+        Hotspot("Saida de Guluvia", pygame.Rect(1198, 426, 223, 280),
+            on_click=_to("county")),
+        Hotspot("Plaza da Taverna", pygame.Rect(1447, 244, 85, 774),
+            on_click=_to("outside")),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# County map — type 3: the unique travel-hub screen.
+#
+# Shows the whole county. The player's current location (ctx.county_location)
+# is highlighted. Clicking the current location enters it; clicking a
+# different available location shows a travel confirmation with the travel
+# time. Unavailable locations show "disponível futuramente".
+# ---------------------------------------------------------------------------
+class CountyScreen(MapScreen):
+    tag = "county"
+    BACKGROUND_FILE = "CondadodeGuluvia.png"
+    MAP_SIZE = COUNTY_SIZE
+
+    # Hotspots are built dynamically in __init__ from COUNTY_LOCATIONS so
+    # the "current location" check works at click time.
+    HOTSPOTS = []  # overridden per-instance
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        # Rebuild hotspots from the registry each time — the "current
+        # location" logic is in _county_click, not in static Hotspot objects.
+        self.HOTSPOTS = [
+            Hotspot(entry["label"], entry["rect"],
+                    on_click=self._make_click_handler(tag))
+            for tag, entry in COUNTY_LOCATIONS.items()
+        ]
+
+    def _make_click_handler(self, location_tag: str) -> Callable:
+        """Build a click handler that knows which county location was clicked."""
+        def handler(ctx):
+            return self._county_click(ctx, location_tag)
+        return handler
+
+    def _county_click(self, ctx, location_tag: str) -> Transition:
+        entry = COUNTY_LOCATIONS[location_tag]
+        current = ctx.county_location
+
+        # Clicking where you already are → enter that location.
+        if location_tag == current:
+            factory = entry.get("enter")
+            if factory is None:
+                ctx.map_message = f"{entry['label']}: disponível futuramente."
+                return NONE
+            return Transition.replace(factory(ctx))
+
+        # Clicking somewhere else → check if travelable.
+        if not entry.get("enter"):
+            ctx.map_message = f"{entry['label']}: disponível futuramente."
+            return NONE
+
+        # Travelable destination → push travel confirmation dialog.
+        days = travel_time(current, location_tag)
+        dialog = build_travel_dialog(ctx, location_tag, entry["label"], days)
+        from adapters import DialogScreen
+        return Transition.push(DialogScreen(ctx, dialog, tag="travel"))
+
+    # --- draw the current-location marker --------------------------------
+    def _draw_extras(self, window: pygame.Surface) -> None:
+        entry = COUNTY_LOCATIONS.get(self.ctx.county_location)
+        if entry is None:
+            return
+        image_rect = self.image_rect()
+        # Scale the hotspot rect from map coordinates to screen coordinates.
+        scale_x = image_rect.width / self.MAP_SIZE[0]
+        scale_y = image_rect.height / self.MAP_SIZE[1]
+        rect = entry["rect"]
+        screen_rect = pygame.Rect(
+            image_rect.x + rect.x * scale_x,
+            image_rect.y + rect.y * scale_y,
+            rect.width * scale_x,
+            rect.height * scale_y,
+        )
+        # Draw a pulsing gold border around the current location.
+        pygame.draw.rect(window, GOLD, screen_rect.inflate(12, 12), 3, border_radius=4)
+        font = pygame.font.Font(None, 26)
+        label = font.render("Você está aqui", True, GOLD)
+        window.blit(label, label.get_rect(midbottom=(screen_rect.centerx,
+                                                      screen_rect.top - 4)))
+
+
+# ---------------------------------------------------------------------------
+# County locations registry.
+#
+# Each entry has:
+#   "label"    — display name
+#   "rect"     — clickable rectangle in county-map coordinates
+#   "enter"    — factory(ctx) → Screen for entering this location, or None
+#                if not yet available
+#
+# To add a new county location (e.g. Thorold when it has content):
+#   1. Add an entry here with a factory that builds the location's screen.
+#   2. Add travel times to TRAVEL_TIMES below.
+#   3. The county map hotspot and travel dialog appear automatically.
+# ---------------------------------------------------------------------------
+COUNTY_LOCATIONS = {
+    "guluvia": {
+        "label": "Guluvia",
+        "rect": pygame.Rect(453, 668, 75, 67),
+        "enter": lambda ctx: PlazaScreen(ctx),
+    },
+    "thorold": {
+        "label": "Thorold",
+        "rect": pygame.Rect(222, 317, 77, 60),
+        "enter": None,   # not yet available
+    },
+    "mere": {
+        "label": "Mere",
+        "rect": pygame.Rect(686, 388, 56, 60),
+        "enter": None,
+    },
+    "nsau": {
+        "label": "N'Sau",
+        "rect": pygame.Rect(99, 481, 70, 64),
+        "enter": None,
+    },
+    "deadmule": {
+        "label": "Dead Mule",
+        "rect": pygame.Rect(307, 757, 59, 59),
+        "enter": None,
+    },
+    "velorso": {
+        "label": "Velorso",
+        "rect": pygame.Rect(736, 937, 77, 69),
+        "enter": None,
+    },
+    "silver_palace": {
+        "label": "Palácio da Princesa Prata",
+        "rect": pygame.Rect(194, 149, 67, 59),
+        "enter": None,
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Travel times between county locations (in days).
+#
+# Only need to specify one direction — ``travel_time`` auto-fills the reverse.
+# When you add a new location with an ``enter`` factory, add its travel times
+# here so the confirmation dialog shows the right number.
+# ---------------------------------------------------------------------------
+TRAVEL_TIMES = {
+    ("guluvia", "thorold"): 1,
+    ("guluvia", "mere"): 1,
+    ("guluvia", "nsau"): 2,
+    ("guluvia", "deadmule"): 2,
+    ("guluvia", "velorso"): 3,
+    ("guluvia", "silver_palace"): 2,
+    ("thorold", "mere"): 2,
+    ("thorold", "nsau"): 2,
+    ("mere", "silver_palace"): 2,
+}
+
+
+def travel_time(from_tag: str, to_tag: str) -> int:
+    """Travel time in days between two county locations. Symmetric."""
+    if from_tag == to_tag:
+        return 0
+    if (from_tag, to_tag) in TRAVEL_TIMES:
+        return TRAVEL_TIMES[(from_tag, to_tag)]
+    if (to_tag, from_tag) in TRAVEL_TIMES:
+        return TRAVEL_TIMES[(to_tag, from_tag)]
+    return 1  # default for unlisted pairs
+
+
+# ---------------------------------------------------------------------------
+# Travel confirmation dialog.
+#
+# Shows "Viajar para {name}? ({days} dia(s) de viagem)" with Sim/Não choices.
+#   Sim  → update ctx.county_location, replace with the destination screen.
+#   Não  → close dialog, return to county map (DialogScreen pops automatically).
+# ---------------------------------------------------------------------------
+def build_travel_dialog(ctx, location_tag: str, label: str, days: int):
+    from dialog import Dialog, DialogNode, Choice
+    from pathlib import Path
+
+    background_path = BACKGROUND_DIR / "CondadodeGuluvia.png"
+    background = pygame.transform.smoothscale(
+        pygame.image.load(str(background_path)).convert(),
+        ctx.window.get_size(),
+    )
+
+    def _do_travel(dialog):
+        ctx.county_location = location_tag
+        factory = COUNTY_LOCATIONS[location_tag]["enter"]
+        dialog.pending_transition = Transition.replace(factory(ctx))
+        dialog.close()
+
+    day_word = "dia" if days == 1 else "dias"
+    nodes = [
+        DialogNode(
+            "confirm",
+            lines=[("Viajante",
+                    f"Viajar para {label}? ({days} {day_word} de viagem)")],
+            choices=[
+                Choice("Sim", target=_do_travel),
+                Choice("Não", target=None),   # None → dialog.close() → pop
+            ],
+        ),
+    ]
+
+    return Dialog(nodes, "confirm", background, host=ctx)
+
+
+# ---------------------------------------------------------------------------
+# Registries
+# ---------------------------------------------------------------------------
+LOCATION_FACTORIES = {
+    "outside": lambda ctx: OutsideScreen(ctx),
+    "plaza":   lambda ctx: PlazaScreen(ctx),
+    "county":  lambda ctx: CountyScreen(ctx),
+    "tavern":  lambda ctx: _tavern_screen(ctx),
+}
+
+
+def _tavern_screen(ctx):
+    """Late import to avoid a circular dependency."""
+    from tavern import TavernScreen
+    return TavernScreen(ctx)
+
+
+# Dialog factories registered by tavern.py / castle.py / edrick.py / pelor.py
+# at import time.
+DIALOG_FACTORIES: dict = {}
+
+
+def register_dialog(name: str, factory: Callable) -> None:
+    """Called by dialog modules at import time to register their builders."""
+    DIALOG_FACTORIES[name] = factory
