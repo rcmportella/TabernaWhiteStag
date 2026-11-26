@@ -42,15 +42,23 @@ class DialogNode:
     close_label: str = "Nos vemos mais tarde"  # auto-added if close_allowed
     close_allowed: bool = True
 
-PANEL = pygame.Rect(330, 170, 876, 660)
-PORTRAIT = pygame.Rect(145, 210, 165, 165)
-CLOSE_BUTTON = pygame.Rect(1115, 190, 65, 45)
-TEXT_LEFT = 370
-TEXT_TOP = 280
-LINE_HEIGHT = 32
-CHOICE_HEIGHT = 50
-CHOICE_GAP = 10
-CHOICE_TOP = 587
+# ---------------------------------------------------------------------------
+# Layout — smaller dialog panel, horizontally centered, bottom-aligned to
+# the screen bottom. Previous size was 876x660 centered; now 640x480 bottom.
+# ---------------------------------------------------------------------------
+PANEL = pygame.Rect(448, 544, 640, 480)
+PORTRAIT = pygame.Rect(267, 584, 165, 165)
+CLOSE_BUTTON = pygame.Rect(1028, 556, 48, 36)
+TEXT_LEFT = 478
+TEXT_TOP = 624
+LINE_HEIGHT = 26
+CHOICE_HEIGHT = 38
+CHOICE_GAP = 8
+CHOICE_TOP = 844
+CHOICE_WIDTH = 580
+TEXT_WRAP_WIDTH = 55
+CONTINUE_RECT = pygame.Rect(668, 964, 200, 38)
+SPEAKER_POS = (468, 569)
 
 
 class Dialog:
@@ -70,9 +78,10 @@ class Dialog:
         self._choice_rects: list[tuple[pygame.Rect, Choice]] = []
         self._next_rect: pygame.Rect | None = None
         self._close_rect = CLOSE_BUTTON
-        self.font = pygame.font.Font(None, 30)
-        self.small_font = pygame.font.Font(None, 25)
-        self.title_font = pygame.font.Font(None, 48)
+        # Smaller fonts than before (were 30 / 25 / 48).
+        self.font = pygame.font.Font(None, 24)
+        self.small_font = pygame.font.Font(None, 20)
+        self.title_font = pygame.font.Font(None, 36)
 
     # ---- lifecycle --------------------------------------------------
     def start_dialog(self, node_id: str | None = None):
@@ -101,7 +110,7 @@ class Dialog:
         """Return (speaker, line, portrait_for_line) for all text in the node."""
         out = []
         for speaker, text in self.current.lines:
-            for part in wrap(text, 65) or [""]:
+            for part in wrap(text, TEXT_WRAP_WIDTH) or [""]:
                 out.append((speaker, part, self.portrait))
         return out
 
@@ -109,7 +118,7 @@ class Dialog:
         self._choice_rects.clear()
         y = CHOICE_TOP
         for choice in self.current.choices:
-            rect = pygame.Rect(TEXT_LEFT, y, 795, CHOICE_HEIGHT)
+            rect = pygame.Rect(TEXT_LEFT, y, CHOICE_WIDTH, CHOICE_HEIGHT)
             self._choice_rects.append((rect, choice))
             y += CHOICE_HEIGHT + CHOICE_GAP
 
@@ -182,18 +191,18 @@ class Dialog:
 
         # speaker + text
         first_speaker = self.current.lines[0][0] if self.current.lines else ""
-        self._text(window, first_speaker, (355, 195), self.title_font, GOLD)
+        self._text(window, first_speaker, SPEAKER_POS, self.title_font, GOLD)
         y = TEXT_TOP
         for speaker, line, _ in self.wrapped_lines():
             self._text(window, line, (TEXT_LEFT, y), self.font)
             y += LINE_HEIGHT
         if self.message:
-            self._text(window, self.message, (TEXT_LEFT, y + 8), self.small_font, GOLD)
+            self._text(window, self.message, (TEXT_LEFT, y + 6), self.small_font, GOLD)
 
         # choices / continue
         self._layout_choices()
         if self.current.auto_next:
-            self._next_rect = pygame.Rect(645, 680, 245, 50)
+            self._next_rect = CONTINUE_RECT
             self._button(window, self._next_rect, "Continuar")
             self._choice_rects.clear()
         else:
@@ -202,10 +211,10 @@ class Dialog:
                 color = BUTTON if choice.enabled else BUTTON_DISABLED
                 pygame.draw.rect(window, color, rect, border_radius=6)
                 pygame.draw.rect(window, GOLD, rect, 2, border_radius=6)
-                self._text(window, choice.label, (rect.x + 15, rect.centery),
+                self._text(window, choice.label, (rect.x + 12, rect.centery),
                            self.font, center=False, topleft=False, midleft=True)
                 if choice.hint:
-                    self._text(window, choice.hint, (rect.right - 15, rect.centery),
+                    self._text(window, choice.hint, (rect.right - 12, rect.centery),
                                self.small_font, GOLD, midright=True)
 
     # tiny blit helpers with alignment options
@@ -243,4 +252,3 @@ def rumor_choice(label: str, rumors: tuple[str, ...], heard: set[str],
             dialog.message = fallback_message
         dialog._goto(node_id)
     return Choice(label, target=_pick)
-

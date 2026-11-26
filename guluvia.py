@@ -174,14 +174,19 @@ class OutsideScreen(MapScreen):
     BACKGROUND_FILE = "Guluvia.png"
 
     HOTSPOTS = [
-        Hotspot("Praça da Estátua", pygame.Rect(764, 544, 181, 341),
-            on_click=_to("plaza")),
-        Hotspot("Taverna do Cervo Branco", pygame.Rect(0, 63, 467, 923),
-            on_click=lambda ctx: Transition.replace(_tavern_screen(ctx))),
-        Hotspot("Loja de Armas e Armaduras", pygame.Rect(1249, 554, 283, 420),
-            on_click=_push_blacksmith),
+        Hotspot("Taverna", pygame.Rect(0, 60, 460, 900),
+                on_click=lambda ctx: Transition.replace(_tavern_screen(ctx))),
+        Hotspot("Loja de armas e armaduras", pygame.Rect(1270, 520, 266, 445),
+                on_click=_push_blacksmith),
+        Hotspot("Templo", pygame.Rect(970, 320, 300, 385),
+                on_click=_push_dialog("pelor")),
+        Hotspot("Estátua — Praça", pygame.Rect(805, 560, 95, 235),
+                on_click=_to("plaza")),
+        Hotspot("Castelo", pygame.Rect(700, 0, 490, 260),
+                on_click=_push_dialog("castle")),
+        Hotspot("Saída da cidade", pygame.Rect(1255, 940, 250, 52),
+                on_click=_to("county")),
     ]
-
 
 
 class PlazaScreen(MapScreen):
@@ -191,28 +196,50 @@ class PlazaScreen(MapScreen):
     BACKGROUND_FILE = "PlazadeGuluvia.png"
 
     HOTSPOTS = [
-        Hotspot("Loja do Edrick", pygame.Rect(698, 599, 442, 237),
-            on_click=_push_dialog("edrick")),
-        Hotspot("Loja de Magica", pygame.Rect(11, 551, 309, 293),
-            message="Loja de Magica: disponível futuramente."),
-        Hotspot("Templo de Pelor", pygame.Rect(612, 230, 425, 357),
-            on_click=_push_dialog("pelor")),
-        Hotspot("Castelo de Guluvia", pygame.Rect(237, 51, 367, 198),
-            on_click=_push_dialog("castle")),
-        Hotspot("Saida de Guluvia", pygame.Rect(1198, 426, 223, 280),
-            on_click=_to("county")),
-        Hotspot("Plaza da Taverna", pygame.Rect(1447, 244, 85, 774),
-            on_click=_to("outside")),
+        Hotspot("Loja de Edrick", pygame.Rect(650, 575, 490, 220),
+                on_click=_push_dialog("edrick")),
+        Hotspot("Mercado", pygame.Rect(0, 520, 325, 210),
+                message="Mercado: disponível futuramente."),
+        Hotspot("Templo de Pelor", pygame.Rect(560, 120, 420, 500),
+                on_click=_push_dialog("pelor")),
+        Hotspot("Saída da cidade", pygame.Rect(1250, 490, 135, 220),
+                on_click=_to("county")),
+        # Walk back to the streets.
+        Hotspot("Ruas de Guluvia", pygame.Rect(0, 0, 100, 100),
+                on_click=_to("outside")),
     ]
 
 
 # ---------------------------------------------------------------------------
-# County map — type 3: the unique travel-hub screen.
+# MereScreen — the haunted village of Mere.
 #
-# Shows the whole county. The player's current location (ctx.county_location)
-# is highlighted. Clicking the current location enters it; clicking a
-# different available location shows a travel confirmation with the travel
-# time. Unavailable locations show "disponível futuramente".
+# On first visit (mere_plaza_cleared is False), auto-opens the haunted
+# encounter dialog. On subsequent visits, the player can click the
+# "Centro da aldeia" hotspot to re-open the dialog (which starts at the
+# "plazacleared" node), or click the road to go back to the county map.
+# ---------------------------------------------------------------------------
+class MereScreen(MapScreen):
+    tag = "mere"
+    BACKGROUND_FILE = "MereHaunted.png"
+
+    HOTSPOTS = [
+        Hotspot("Centro da aldeia", pygame.Rect(600, 400, 300, 300),
+                on_click=_push_dialog("mere_haunted")),
+        Hotspot("Estrada para o condado", pygame.Rect(1255, 940, 250, 52),
+                on_click=_to("county")),
+    ]
+
+    def on_enter(self) -> None:
+        # Auto-open the encounter on first visit only.
+        if not getattr(self.ctx, "mere_plaza_cleared", False):
+            from adapters import DialogScreen
+            dialog = DIALOG_FACTORIES["mere_haunted"](self.ctx)
+            dialog.start_dialog()
+            self.ctx.manager.push(DialogScreen(self.ctx, dialog, tag="mere_haunted"))
+
+
+# ---------------------------------------------------------------------------
+# County map — type 3: the unique travel-hub screen.
 # ---------------------------------------------------------------------------
 class CountyScreen(MapScreen):
     tag = "county"
@@ -302,38 +329,38 @@ class CountyScreen(MapScreen):
 # ---------------------------------------------------------------------------
 COUNTY_LOCATIONS = {
     "guluvia": {
-        "label": "Guluvia",
-        "rect": pygame.Rect(453, 668, 75, 67),
-        "enter": lambda ctx: PlazaScreen(ctx),
+        "label": "Guluvia (Galluovia)",
+        "rect": pygame.Rect(453, 670, 81, 73),
+        "enter": lambda ctx: OutsideScreen(ctx),
     },
     "thorold": {
         "label": "Thorold",
-        "rect": pygame.Rect(222, 317, 77, 60),
+        "rect": pygame.Rect(245, 300, 110, 100),
         "enter": None,   # not yet available
     },
     "mere": {
         "label": "Mere",
-        "rect": pygame.Rect(686, 388, 56, 60),
-        "enter": None,
+        "rect": pygame.Rect(679, 384, 61, 64),
+        "enter": lambda ctx: MereScreen(ctx),
     },
-    "nsau": {
-        "label": "N'Sau",
-        "rect": pygame.Rect(99, 481, 70, 64),
+    "onsau": {
+        "label": "ON'Sau",
+        "rect": pygame.Rect(150, 560, 110, 100),
         "enter": None,
     },
     "deadmule": {
         "label": "Dead Mule",
-        "rect": pygame.Rect(307, 757, 59, 59),
+        "rect": pygame.Rect(360, 885, 110, 100),
         "enter": None,
     },
     "velorso": {
         "label": "Velorso",
-        "rect": pygame.Rect(736, 937, 77, 69),
+        "rect": pygame.Rect(700, 1125, 120, 110),
         "enter": None,
     },
     "silver_palace": {
-        "label": "Palácio da Princesa Prata",
-        "rect": pygame.Rect(194, 149, 67, 59),
+        "label": "Palácio da Princesa de Prata",
+        "rect": pygame.Rect(120, 160, 160, 140),
         "enter": None,
     },
 }
@@ -349,12 +376,12 @@ COUNTY_LOCATIONS = {
 TRAVEL_TIMES = {
     ("guluvia", "thorold"): 1,
     ("guluvia", "mere"): 1,
-    ("guluvia", "nsau"): 2,
+    ("guluvia", "onsau"): 2,
     ("guluvia", "deadmule"): 2,
     ("guluvia", "velorso"): 3,
     ("guluvia", "silver_palace"): 2,
     ("thorold", "mere"): 2,
-    ("thorold", "nsau"): 2,
+    ("thorold", "onsau"): 2,
     ("mere", "silver_palace"): 2,
 }
 
@@ -417,6 +444,7 @@ LOCATION_FACTORIES = {
     "plaza":   lambda ctx: PlazaScreen(ctx),
     "county":  lambda ctx: CountyScreen(ctx),
     "tavern":  lambda ctx: _tavern_screen(ctx),
+    "mere":    lambda ctx: MereScreen(ctx),
 }
 
 

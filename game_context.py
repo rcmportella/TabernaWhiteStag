@@ -84,6 +84,7 @@ class GameContext:
     palace_quest_completed: bool = False
     edrick_mission_accepted: bool = False
     edrick_cellar_cleared: bool = False
+    mere_plaza_cleared: bool = False
 
     # player position on the county map — which county location they're at.
     # Used by CountyScreen for travel-time computation and to know which

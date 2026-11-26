@@ -1,6 +1,8 @@
 """
 Spell system based on OGL D20 rules
 """
+import re
+
 import dice
 
 
@@ -22,6 +24,30 @@ class Spell:
         self.components = tuple(components)
         self.material_component = material_component
         self.concentration = concentration
+
+    def duration_in_rounds(self, caster):
+        """Convert the spell duration text to six-second combat rounds."""
+        if self.duration.casefold() == "instantaneous":
+            return 0
+        match = re.search(r"(\d+)\s+(round|minute|hour)s?", self.duration, re.I)
+        if not match:
+            raise ValueError(f"Unsupported spell duration: {self.duration!r}")
+        amount = int(match.group(1))
+        if "/level" in self.duration.casefold():
+            amount *= caster.level
+        unit = match.group(2).casefold()
+        return amount * {"round": 1, "minute": 10, "hour": 600}[unit]
+
+    def apply_effect(self, caster, target, **effect):
+        """Apply a timed effect using this spell's duration."""
+        duration_rounds = self.duration_in_rounds(caster)
+        if duration_rounds <= 0:
+            return
+        target.add_temporary_effect(
+            self.name.casefold().replace(" ", "_"),
+            duration_rounds,
+            **effect,
+        )
         
     def cast(self, caster, target=None):
         """
@@ -86,9 +112,8 @@ class MageArmor(Spell):
         if target is None:
             target = caster
             
-        # Apply +4 armor bonus to AC (following the same pattern as Shield)
-        target.armor_class += 4
-        return f"A shimmering magical force surrounds {target.name}! AC increased to {target.armor_class}."
+        self.apply_effect(caster, target, modifiers={"armor_class": 4})
+        return f"A shimmering magical force surrounds {target.name}! AC increased to {target.get_armor_class()}."
 
 class Sleep(Spell):
     """Sleep spell - puts creatures into magical slumber"""
@@ -119,7 +144,8 @@ class Sleep(Spell):
             
         # Check if target's HP is within the pool
         if target.current_hp <= hp_pool:
-            target.is_asleep = True
+            self.apply_effect(caster, target,
+                              conditions=("unconscious", "incapacitated"))
             return (f"{caster.name} casts Sleep! {target.name} falls into a magical slumber "
                     f"({target.current_hp} HP affected of {hp_pool} pool).")
         else:
@@ -238,6 +264,7 @@ class Thaumaturgy(Spell):
             level=0,
             school="Transmutation",
             range_ft=30,
+            duration="1 minute",
             components=("V",),
             description="You create minor magical effects within range."
         )
@@ -247,7 +274,7 @@ class Thaumaturgy(Spell):
             target = caster
 
         bonus = dice.d4()
-        target.add_temporary_bonus('ability_check', bonus)
+        self.apply_effect(caster, target, modifiers={"ability_check": bonus})
         return f"{self.name} grants {target.name} a +{bonus} bonus to their next ability check."
 
 class Shield(Spell):
@@ -268,9 +295,8 @@ class Shield(Spell):
         if target is None:
             target = caster
             
-        # Temporarily increase AC
-        target.armor_class += 4
-        return f"A shimmering shield surrounds {target.name}! AC increased to {target.armor_class}."
+        self.apply_effect(caster, target, modifiers={"armor_class": 4})
+        return f"A shimmering shield surrounds {target.name}! AC increased to {target.get_armor_class()}."
 
 
 class BurningHands(Spell):
@@ -356,8 +382,10 @@ class Bless(Spell):
         if target is None:
             target = caster
             
-        # Simple implementation: temporary BAB boost
-        target.base_attack_bonus += 1
+        self.apply_effect(
+            caster, target,
+            modifiers={"attack": 1, "saving_throw": 1},
+        )
         return f"{target.name} is blessed! Attack bonus increased."
 
 
@@ -416,9 +444,10 @@ class RayOfFrost(Spell):
             
         # Make a ranged touch attack
         int_mod = caster.get_ability_modifier('intelligence')
-        attack_roll = dice.d20(1, caster.base_attack_bonus + int_mod)
+        attack_roll = dice.d20(
+            1, caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod)
         
-        if attack_roll >= target.armor_class:
+        if attack_roll >= target.get_armor_class():
             damage = dice.d8()
             target.take_damage(damage)
             return f"A ray of frost strikes {target.name} for {damage} cold damage!"
@@ -627,6 +656,7 @@ class Guiding_Bolt(Spell):
             level=1,
             school="Evocation",
             range_ft=120,
+            duration="1 round",
             components=("V", "S"),
             description="A flash of light streaks toward a creature, dealing radiant damage and granting advantage on the next attack against it."
         )
@@ -637,7 +667,7 @@ class Guiding_Bolt(Spell):
 
         damage = dice.d6() + dice.d6()  # 2d6 radiant damage
         target.take_damage(damage)
-        target.add_condition("vulnerable_to_next_attack")
+        self.apply_effect(caster, target, tags=("advantage_on_next_attack",))
         return f"{self.name} hits {target.name} for {damage} radiant damage and grants advantage on the next attack against it!"
 
 class Shield_of_Faith(Spell):
@@ -651,15 +681,16 @@ class Shield_of_Faith(Spell):
             school="Abjuration",
             range_ft=60,
             components=("V", "S"),
+            duration="10 minutes",
             description="A shimmering field appears and surrounds a creature of your choice, granting it a bonus to AC."
         )
 
     def cast(self, caster, target=None):
         if target is None:
-            return "No target selected for Shield of Faith"
+            target = caster
 
-        target.add_condition("shield_of_faith")
-        return f"{self.name} grants {target.name} a bonus to AC!"
+        self.apply_effect(caster, target, modifiers={"armor_class": 2})
+        return f"A shimmering field surrounds {target.name}! AC increased to {target.get_armor_class()}."
 
 class Lay_on_Hands(Spell):
 
@@ -711,9 +742,13 @@ class Heroism(Spell):
         if target is None:
             return "No target selected for Heroism"
 
-        target.add_condition("heroism")
-        temp_hp = caster.get_ability_modifier('charisma')  # Example: use Charisma modifier for temp HP
-        target.add_temporary_hp(temp_hp)  # Example: grants temporary hit points based on Charisma modifier
+        temp_hp = max(0, caster.get_ability_modifier('charisma'))
+        self.apply_effect(
+            caster,
+            target,
+            tags=("fear_immunity",),
+            temporary_hp=temp_hp,
+        )
         return f"{self.name} grants {target.name} {temp_hp} hit points and immunity to fear!"
     
 # Spell library - available spells

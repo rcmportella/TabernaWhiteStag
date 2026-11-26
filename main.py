@@ -39,6 +39,7 @@ from pause_menu import BOX, NO_BUTTON, YES_BUTTON
 import castle   # noqa: F401  (registers "castle" dialog)
 import pelor    # noqa: F401  (registers "pelor" dialog)
 import edrick   # noqa: F401  (registers "edrick" dialog)
+import MereHaunted  # noqa: F401  (registers "mere_haunted" dialog)
 import tavern   # noqa: F401  (registers "theron" + "aveline" dialogs; defines TavernScreen)
 
 

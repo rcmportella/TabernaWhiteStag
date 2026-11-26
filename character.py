@@ -1,8 +1,8 @@
 """
 Character system following OGL D20 rules
 """
-from enum import Flag, auto
 import dice
+from effects import Condition, TemporaryEffectMixin
 from equipment import (
     Armor, Equipment, HolySymbol, HolyWater, Potion, RationPack, Ring, Shield, Weapon,
     holy_symbol,
@@ -21,26 +21,7 @@ PREPARED_SPELL_LIMITS = {
     "Ranger": (2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15),
 }
 
-class Condition(Flag):
-    NONE = 0
-    BLINDED = auto()
-    CHARMED = auto()
-    DEAFENED = auto()
-    FRIGHTENED = auto()
-    GRAPPLED = auto()
-    INCAPACITATED = auto()
-    INVISIBLE = auto()
-    PARALYZED = auto()
-    PETRIFIED = auto()
-    POISONED = auto()
-    PRONE = auto()
-    RESTRAINED = auto()
-    STUNNED = auto()
-    UNCONSCIOUS = auto()
-    DEAD = auto()
-
-
-class Character:
+class Character(TemporaryEffectMixin):
     """
     Player character with D20 attributes and stats
     """
@@ -71,6 +52,7 @@ class Character:
         self.temporary_hp = 0
         self.base_attack_bonus = 0
         self._armor_class_bonus = 0
+        self.speed = 30
         
         # Saving throws (Fortitude, Reflex, Will)
         self.fortitude_save = 0
@@ -103,6 +85,7 @@ class Character:
 
         # Conditions and death state
         self.conditions = Condition.NONE
+        self._init_temporary_effects()
         self.dying = False          # True enquanto está fazendo death saves
         self.stable = False         # True após 3 sucessos, ainda unconscious
         self.death_successes = 0
@@ -290,7 +273,8 @@ class Character:
     def get_armor_class(self):
         """Calculate AC from the equipped armor and other modifiers."""
         shield_bonus = self.equipped_shield.ac_bonus if self.equipped_shield else 0
-        return self._base_armor_class() + shield_bonus + self._ring_armor_bonus() + self._armor_class_bonus
+        return (self._base_armor_class() + shield_bonus + self._ring_armor_bonus()
+                + self._armor_class_bonus + self.get_effect_modifier("armor_class"))
     
     def get_weapon_damage(self):
         """
@@ -305,7 +289,7 @@ class Character:
         # Unarmed damage
         return "1d3"
         
-    def attack_roll(self, target_ac, weapon_damage=None):
+    def attack_roll(self, target_ac, weapon_damage=None, advantage=False):
         """
         Make an attack roll against a target.
         
@@ -331,7 +315,12 @@ class Character:
             elif weapon.ranged:
                 ability_mod = dex_mod
             weapon_bonus = weapon.magic_bonus
-        attack_roll = dice.d20(1, self.base_attack_bonus + ability_mod + weapon_bonus)
+        attack_bonus = self.base_attack_bonus + self.get_effect_modifier("attack")
+        attack_modifier = attack_bonus + ability_mod + weapon_bonus
+        attack_roll = dice.d20(1, attack_modifier)
+        if advantage:
+            second_roll = dice.d20(1, attack_modifier)
+            attack_roll = max(attack_roll, second_roll)
         
         if attack_roll >= target_ac:
             # Hit! Roll damage
@@ -408,9 +397,9 @@ class Character:
             self.death_failures += 1
             success = False
 
-        # 20 natural: recupera 1 HP imediatamente (regra opcional, mas comum)
+        # 20 natural: apenas estabiliza imediatamente
         if roll == 20:
-            self._stabilize(heal=1)
+            self._stabilize()
             return True, True, False
 
         # 1 natural: conta como duas falhas
@@ -428,16 +417,23 @@ class Character:
         return success, False, False
 
     def _stabilize(self, heal=0):
-        """Personagem estabiliza: para de morrer, fica unconscious."""
+        """Personagem estabiliza: para de morrer.
+
+        Com ``heal > 0`` (natural 20 no death save): apenas estabiliza imediatamente.
+        Sem heal (3 sucessos): fica estável mas unconscious a 0 HP.
+        """
         self.dying = False
         self.stable = True
         self.death_successes = 0
         self.death_failures = 0
         if heal:
             self.current_hp = heal
-        # UNCONSCIOUS e INCAPACITATED permanecem até o fim do combate / cura
-        self.conditions |= Condition.UNCONSCIOUS
-        self.conditions |= Condition.INCAPACITATED
+            self.conditions &= ~Condition.UNCONSCIOUS
+            self.conditions &= ~Condition.INCAPACITATED
+        else:
+            # 3 sucessos: estável mas ainda unconscious a 0 HP.
+            self.conditions |= Condition.UNCONSCIOUS
+            self.conditions |= Condition.INCAPACITATED
 
     def _die(self):
         """Personagem morre."""
@@ -499,12 +495,13 @@ class Character:
         Returns:
             Roll result
         """
+        bonus = self.get_effect_modifier("saving_throw")
         if save_type == 'fortitude':
-            return dice.d20(1, self.fortitude_save)
+            return dice.d20(1, self.fortitude_save + bonus)
         elif save_type == 'reflex':
-            return dice.d20(1, self.reflex_save)
+            return dice.d20(1, self.reflex_save + bonus)
         elif save_type == 'will':
-            return dice.d20(1, self.will_save)
+            return dice.d20(1, self.will_save + bonus)
         else:
             return dice.d20()
             
@@ -540,6 +537,7 @@ class Character:
             self.equipped_weapon = item
         elif isinstance(item, Armor):
             self.equipped_armor = item
+            self.remove_temporary_effect("mage_armor")
         else:
             if isinstance(self.equipped_weapon, Weapon) and self.equipped_weapon.two_handed:
                 self.unequip_weapon()
@@ -736,6 +734,7 @@ class Character:
         
     def long_rest(self):
         """Long rest to restore all HP and spell slots"""
+        self.clear_temporary_effects()
         self.current_hp = self.max_hp
         self._update_derived_stats()  # Restore spell slots
         if self.char_class in ("Wizard", "Cleric"):
@@ -753,8 +752,9 @@ class Character:
         """False se o personagem não pode realizar ações no turno."""
         if self.is_dead:
             return False
-        if not self.is_alive():
-            return False
+        # vou comentar a verificação de is_alive, pois já temos is_dead
+        # if not self.is_alive():
+        #     return False
         if self.conditions & (Condition.UNCONSCIOUS | Condition.PARALYZED | Condition.STUNNED):
             return False
         return True
@@ -847,6 +847,12 @@ class Character:
                     sheet += f"  - {spell.name} (always prepared)\n"
             if self.conditions:
                 sheet += f"\nCONDITIONS: {', '.join(c.name for c in Condition if self.conditions & c)}\n"
+            if self.active_effects:
+                effect_names = ", ".join(
+                    f"{name.replace('_', ' ')} ({effect['rounds_remaining']} rounds)"
+                    for name, effect in self.active_effects.items()
+                )
+                sheet += f"\nEFFECTS: {effect_names}\n"
             
             sheet += "=" * 60
             return sheet

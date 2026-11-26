@@ -1,37 +1,25 @@
-"""Mere village haunted """
+"""Mere village — haunted plaza combat and aftermath.
+
+When the player travels to Mere on the county map, ``MereScreen`` (defined
+in ``guluvia.py``) is entered, which auto-opens this dialog. The dialog
+narrates the haunted village, runs a zombie combat, and after victory
+offers the choice to rest in Guluvia or investigate the temple (future).
+"""
 
 from pathlib import Path
 
 import pygame
 
 from dialog import Choice, Dialog, DialogNode
+from guluvia import register_dialog
+from screens import Transition
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from monster import Zombie
 
+
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "MereHaunted.png"
 MERE_PLAZA_MAP = Path(__file__).resolve().parent / "MereHaunted.json"
-
-EDRICK_QUEST = (
-    "Procure Edrick Compra-Tudo no mercado. Ele está procurando ajuda e paga bem por isso."
-)
-
-EDRICK_INTRO = (
-    "É você que Theron enviou para me ajudar a resolver um probleminha?",
-)
-EDRICK_MISSION_BRIEFING = (
-    "Ótimo, isto será fácil para você e seus companheiros. A última carga que "
-    "recebi, parece que estava infestada de ratos, mas não quaisquer ratos, ratos "
-    "gigantescos que tomaram meu porão e estão impedindo de eu acessar minhas "
-    "mercadorias. Por favor, resolvam este problema para mim e terão um desconto "
-    "nas minhas mercadorias daqui por diante."
-)
-EDRICK_REFUSED = (
-    "Então você terá que esperar, pois não estou conseguindo acessar meu inventário. "
-    "Volte mais tarde."
-)
-EDRICK_RETURN_GOODS = ("Graças a você, meus ratos se foram e posso acessar minhas mercadorias novamente!",)
-EDRICK_RETURN = "De volta à minha loja? O que precisa?"
 
 
 def build_mere_haunted_dialog(host) -> Dialog:
@@ -39,13 +27,8 @@ def build_mere_haunted_dialog(host) -> Dialog:
         pygame.image.load(str(BACKGROUND)).convert(), host.window.get_size()
     )
 
-    def _plazaclean(_dialog):
-        host.accepted_quests.add(EDRICK_QUEST)
-        host.edrick_mission_accepted = True
-        return "to_shop"
-
-
-    def _enter_basement(dialog):
+    # --- combat callback ------------------------------------------------
+    def _enter_zombie_battle(dialog):
         try:
             mapa = TileMap.load(
                 str(MERE_PLAZA_MAP),
@@ -54,78 +37,84 @@ def build_mere_haunted_dialog(host) -> Dialog:
                 tile_path="Resources/Tiles/Tile",
             )
         except Exception as e:
-            dialog.set_lines([("Mere", f"Erro ao carregar a batalha da vila: {e}")])
+            dialog.set_lines([("Narrador", f"Erro ao carregar a batalha: {e}")])
             return None
-        
+
         combat = Combat(host.window, host.party, mapa, [Zombie() for _ in range(10)])
         result = combat.run()
-        
+
         if result == "victory":
-            host.edrick_cellar_cleared = True
-            return "cellar_cleared"
-        elif result == "defeat":
-            # Sinaliza para o host (Tavern) que o jogo deve acabar
-            host.game_over = True
-            dialog.close()
-            return None
-        elif result == "quit":
-            # O jogador fechou a janela durante o combate
-            dialog.close()
-            return None
-        
-        return "to_plaza"
+            host.mere_plaza_cleared = True
+            return "plazacleared"
+        # defeat or quit — end the game.
+        host.game_over = True
+        dialog.pending_transition = Transition.quit()
+        dialog.close()
+        return None
+
+    # --- post-battle callbacks ------------------------------------------
+    def _rest_in_guluvia(dialog):
+        """Return to the county map. The player stays positioned at Mere
+        (county_location remains "mere") so they can travel back to Guluvia
+        or elsewhere from the map."""
+        host.mere_plaza_cleared = True
+        from guluvia import CountyScreen
+        dialog.pending_transition = Transition.replace(CountyScreen(host))
+        dialog.close()
+
+    def _investigate_temple(dialog):
+        """Future content — just show a message, stay on the node."""
+        dialog.message = "O templo estará disponível futuramente."
+        return None  # don't navigate — stay on plazacleared
+
+    # --- nodes -----------------------------------------------------------
+    # Use f-string for the hero's battle cry so {name} is substituted.
+    hero_battle_cry = (
+        f"Às armas!, grita {host.hero.name}, vários vultos surgem de lugares "
+        f"escuros e dão gritos guturais e avançam em direção aos heróis."
+    )
 
     nodes = [
         DialogNode(
             "intro0",
-            lines=[("Edrick", EDRICK_INTRO[0])],
+            lines=[("Narrador",
+                    "A aldeia de Mere parece completamente deserta e assombrada.")],
+            auto_next="intro1",
+        ),
+        DialogNode(
+            "intro1",
+            lines=[(host.hero.name, "Vamos investigar o que está acontecendo.")],
+            portrait=host.hero.portrait,
+            auto_next="intro2",
+        ),
+        DialogNode(
+            "intro2",
+            lines=[("Narrador",
+                    "Quando os heróis chegam ao centro da aldeia, percebem "
+                    "que algo está errado.")],
+            auto_next="intro3",
+        ),
+        DialogNode(
+            "intro3",
+            lines=[(host.hero.name, hero_battle_cry)],
+            portrait=host.hero.portrait,
+            choices=[Choice("Derrote os zumbis", target=_enter_zombie_battle)],
+        ),
+        DialogNode(
+            "plazacleared",
+            lines=[(host.hero.name,
+                    "Parece que esse foi o fim dos moradores da aldeia. Foram "
+                    "transformados em zumbis. Pelo aspecto do templo local, "
+                    "parece que ali está a fonte dos problemas. O que fazemos agora?")],
             choices=[
-                Choice("Sim, sou eu. Qual o seu problema?", target=_plazaclean),
-                Choice("Não, eu apenas vim aqui comprar equipamentos",
-                       target="refused"),
-            ],
-        ),
-        DialogNode(
-            "refused",
-            lines=[("Edrick", EDRICK_REFUSED)],
-            choices=[Choice("Sair", target=None)],
-        ),
-        DialogNode(
-            "to_shop",
-            lines=[("Edrick", EDRICK_MISSION_BRIEFING)],
-            choices=[
-                Choice("Descer ao porão", target=_enter_basement),
-                Choice("Sair", target=None),
-            ],
-        ),
-        DialogNode(
-            "cellar_cleared",
-            lines=[("Edrick", EDRICK_RETURN_GOODS[0])],
-            choices=[
-                Choice("Ver mercadorias", target="to_plaza"),
-                Choice("Sair", target=None),
-            ],
-        ),
-        DialogNode(
-            "basement",
-            lines=[("Edrick", "A porta range... algo se move lá embaixo. (em breve)")],
-            choices=[Choice("Voltar", target="to_shop")],
-        ),
-        DialogNode(
-            "menu",
-            lines=[("Edrick", EDRICK_RETURN)],
-            choices=[
-                Choice("Ver mercadorias", target="to_plaza"),
-                Choice("Até logo", target=None),
+                Choice("Descansar em Guluvia", target=_rest_in_guluvia),
+                Choice("Investigar o templo", target=_investigate_temple),
             ],
         ),
     ]
 
-    if host.edrick_cellar_cleared:
-        start = "menu"
-#    elif host.edrick_mission_accepted:
-#        start = "to_shop"
-    else:
-        start = "intro0"
-    return Dialog(nodes, start, background,
-                  default_portrait=host.npc_portraits["Edrick"], host=host)
+    start = "plazacleared" if host.mere_plaza_cleared else "intro0"
+    return Dialog(nodes, start, background, host=host)
+
+
+register_dialog("mere_haunted", build_mere_haunted_dialog)

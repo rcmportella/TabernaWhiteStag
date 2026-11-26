@@ -6,6 +6,7 @@ from pathlib import Path
 import pygame
 import dice
 import random
+from effects import Condition, TemporaryEffectMixin
 
 CREATURE_TYPES = frozenset((
     "aberration", "beast", "celestial", "construct", "dragon", "elemental",
@@ -47,7 +48,7 @@ XP_BY_CR = {
 MONSTERS_DIR = Path(__file__).resolve().parent / "Resources" / "Monsters"
 
 
-class Monster:
+class Monster(TemporaryEffectMixin):
     """
     Generic monster/enemy following D20 rules
     """
@@ -56,7 +57,7 @@ class Monster:
                  attack_bonus=0, damage="1d6", 
                  special_abilities=None, treasure=None, creature_type=None,
                  image_name="monstro.png", initiative_bonus=0,
-                 size="Medium", challenge_rating=0, experience_points=None):
+                 size="Medium", challenge_rating=0, experience_points=None, speed=30):
         if creature_type is not None and (
                 not isinstance(creature_type, str) or creature_type not in CREATURE_TYPES):
             raise ValueError(f"Unknown creature type: {creature_type}")
@@ -79,6 +80,10 @@ class Monster:
         # Calculate HP from hit dice
         self.max_hp = self._roll_hit_points()
         self.current_hp = self.max_hp
+        self.speed = speed
+        self.temporary_hp = 0
+        self.conditions = Condition.NONE
+        self._init_temporary_effects()
         
         # Basic saving throws (can be customized per monster)
         self.fortitude_save = 0
@@ -138,7 +143,7 @@ class Monster:
 
     def get_armor_class(self):
         """Retorna a Classe de Armadura do monstro."""
-        return self.armor_class  
+        return self.armor_class + self.get_effect_modifier("armor_class")
             
     def attack(self, target):
         """
@@ -150,7 +155,10 @@ class Monster:
         Returns:
             Tuple of (hit: bool, damage: int, message: str)
         """
-        attack_roll = dice.d20(1, self.attack_bonus)
+        modifier = self.attack_bonus + self.get_effect_modifier("attack")
+        attack_roll = dice.d20(1, modifier)
+        if target.consume_effect_tag("advantage_on_next_attack"):
+            attack_roll = max(attack_roll, dice.d20(1, modifier))
         
         if attack_roll >= target.get_armor_class():
             # Hit!
@@ -180,27 +188,47 @@ class Monster:
         
     def take_damage(self, damage):
         """Take damage and return True if still alive"""
+        if self.temporary_hp:
+            absorbed = min(self.temporary_hp, damage)
+            self.temporary_hp -= absorbed
+            damage -= absorbed
         self.current_hp -= damage
         return self.current_hp > 0
+
+    def add_temporary_hp(self, amount):
+        """Keep the highest source of temporary hit points."""
+        if amount > 0:
+            self.temporary_hp = max(self.temporary_hp, amount)
+        return self.temporary_hp
         
     def is_alive(self):
         """Check if monster is still alive"""
         return self.current_hp > 0
+
+    def can_act(self):
+        """Return False when a rules condition prevents this monster acting."""
+        return not self.conditions & (
+            Condition.DEAD
+            | Condition.UNCONSCIOUS
+            | Condition.PARALYZED
+            | Condition.STUNNED
+        )
         
     def saving_throw(self, save_type):
         """Make a saving throw"""
+        bonus = self.get_effect_modifier("saving_throw")
         if save_type == 'fortitude':
-            return dice.d20(1, self.fortitude_save)
+            return dice.d20(1, self.fortitude_save + bonus)
         elif save_type == 'reflex':
-            return dice.d20(1, self.reflex_save)
+            return dice.d20(1, self.reflex_save + bonus)
         elif save_type == 'will':
-            return dice.d20(1, self.will_save)
+            return dice.d20(1, self.will_save + bonus)
         else:
             return dice.d20()
             
     def __str__(self):
         return (f"{self.name} ({self.size} {self.creature_type or 'creature'}, "
-                f"AC {self.armor_class}, HP {self.current_hp}/{self.max_hp}, "
+                f"AC {self.get_armor_class()}, HP {self.current_hp}/{self.max_hp}, "
                 f"Init +{self.initiative_bonus})")
 
 
@@ -355,6 +383,7 @@ class Zombie(Monster):
             initiative_bonus=-2,
             size="Medium",
             challenge_rating="1/4",
+            speed=20,
         )
         self.fortitude_save = 3
         self.will_save = -2

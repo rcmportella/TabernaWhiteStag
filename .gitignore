@@ -18,3 +18,4 @@ test_*.py
 savegame.json
 savegame_[2-4].json
 .save-*
+combat_debug.log

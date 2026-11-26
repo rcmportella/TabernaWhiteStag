@@ -30,6 +30,7 @@ MOVEMENT_TILES = MOVEMENT_SPEED_FEET // FEET_PER_TILE
 MOVE_ANIMATION_MS = 180
 ANIMATION_FPS = 60
 
+
 class Combatant:
     """Wrapper para unificar Character e Monster no combate."""
     def __init__(self, entity, is_player, tile_size=TILE_SIZE):
@@ -65,7 +66,7 @@ class Combat:
         self.small_font = pygame.font.Font(None, 20)
         self.title_font = pygame.font.Font(None, 36)
         self.log = []
-        self.round = 1
+        self.round = 0
         self.state = "initiative"
         self.turn_index = 0
         self.hover_cell = None
@@ -75,6 +76,15 @@ class Combat:
         self.spell_selection_active = False
         self.selected_spell = None
         self.spell_buttons = []
+
+        # Map scroll offsets — adjusted by arrow keys so large maps can be
+        # panned. ``offset_x/y`` are the effective screen position of grid
+        # cell (0, 0); all drawing and click detection use these.
+        self.scroll_x = 0
+        self.scroll_y = 0
+        self.offset_x = GRID_OFFSET_X
+        self.offset_y = GRID_OFFSET_Y
+        self._update_scroll()
 
         self.background = pygame.Surface(window.get_size())
         self.background.fill((30, 30, 40))
@@ -113,6 +123,21 @@ class Combat:
                 c.x, c.y = i + 5, 5
             self.combatants.append(c)
 
+    def _update_scroll(self):
+        """Recompute ``offset_x/y`` from ``scroll_x/y`` and clamp to map
+        bounds so the player can't scroll past the map edges."""
+        map_w = self.tilemap.cols * self.tile_size
+        map_h = self.tilemap.rows * self.tile_size
+        # Visible area: from the grid offset to the log panel (x) / bottom (y)
+        visible_w = self.log_x - GRID_OFFSET_X
+        visible_h = self.screen_h - GRID_OFFSET_Y - 60  # 60 = HUD height
+        max_scroll_x = max(0, map_w - visible_w)
+        max_scroll_y = max(0, map_h - visible_h)
+        self.scroll_x = max(0, min(self.scroll_x, max_scroll_x))
+        self.scroll_y = max(0, min(self.scroll_y, max_scroll_y))
+        self.offset_x = GRID_OFFSET_X - self.scroll_x
+        self.offset_y = GRID_OFFSET_Y - self.scroll_y
+
     def _roll_initiative(self):
         for c in self.combatants:
             if c.is_player:
@@ -134,7 +159,10 @@ class Combat:
         return self.combatants[self.turn_index]
 
     def _next_turn(self):
-        if not any(c.is_player and c.entity.can_act() for c in self.combatants):
+        if not any(
+            c.is_player and c.entity.is_alive() and not c.entity.is_dead
+            for c in self.combatants
+        ):
             self.state = "defeat"
             self.result = "defeat"
             self.log.append("O grupo foi derrotado...")
@@ -143,8 +171,15 @@ class Combat:
             self.state = "victory"
             self.result = "victory"
             self.log.append("Vitória! Todos os monstros foram derrotados.")
+            experience_reward = 0  # Example experience reward, can be adjusted
+            for m in self.combatants:
+                if not m.is_player:
+                    experience_reward += m.entity.experience_value  # Assuming each enemy has an experience_value attribute
+            self.log.append(f"Experiência total ganha: {experience_reward}")
+            experience_reward=experience_reward/sum(1 for c in self.combatants if c.is_player)
             for c in self.combatants:
                 if c.is_player:
+                    c.entity.gain_experience(experience_reward)
                     c.entity.end_combat()
                     #colocar no futuro aqui a lógica de recompensas, experiência, loot, etc.
             return
@@ -159,10 +194,16 @@ class Combat:
             self.log.append(f"--- Rodada {self.round} ---")
             
         c = self.current_combatant
+        expired_effects = c.entity.advance_temporary_effects()
+        for effect_name in expired_effects:
+            self.log.append(f"{effect_name.replace('_', ' ').title()} expirou em {c.entity.name}.")
         c.has_moved = False
         c.has_acted = False
         c.has_reacted = False
-        c.move_left = MOVEMENT_TILES
+        # Per-entity speed: if the entity has a ``speed`` attribute (in feet),
+        # use it; otherwise default to 30 ft (6 tiles at 5 ft/tile).
+        entity_speed = getattr(c.entity, 'speed', MOVEMENT_SPEED_FEET)
+        c.move_left = entity_speed // FEET_PER_TILE
         
         if c.is_player:
             if c.entity.dying:
@@ -182,6 +223,10 @@ class Combat:
                 )
                 self._next_turn()
                 return
+            if not c.entity.can_act():
+                self.log.append(f"{c.entity.name} está impossibilitado de agir.")
+                self._next_turn()
+                return
             self.state = "player_turn"
             self.log.append(f"Turno de {c.entity.name}.")
         else:
@@ -193,14 +238,34 @@ class Combat:
         if c.is_player:
             if c.entity.is_dead:
                 return False
-            if c.entity.dying:
-                return True          # rola death save
-            return c.entity.can_act()
+            return True
         return c.entity.is_alive()
 
     def _enemy_action(self):
         monster = self.current_combatant
         if not monster.entity.is_alive():
+            self._next_turn()
+            return
+        if not monster.entity.can_act():
+            self.log.append(f"{monster.entity.name} está impossibilitado de agir.")
+            self._next_turn()
+            return
+
+        unconscious_targets = [
+            c for c in self.combatants
+            if c.is_player
+            and c.entity.is_unconscious
+            and not c.entity.is_dead
+            and abs(c.x - monster.x) + abs(c.y - monster.y) == 1
+        ]
+        if unconscious_targets:
+            target = unconscious_targets[0]
+            target.entity._die()
+            self.log.append(
+                f"{monster.entity.name} attacks unconscious {target.entity.name}. "
+                "The attack hits and kills them!"
+            )
+            pygame.time.wait(500)
             self._next_turn()
             return
 
@@ -225,7 +290,7 @@ class Combat:
                         len(paths[cell]),
                     ),
                 )
-                if not self._move_combatant(monster, paths[destination][:1]):
+                if not self._move_combatant(monster, paths[destination]):
                     return
                 self.log.append(f"{monster.entity.name} moveu-se.")
             else:
@@ -350,13 +415,30 @@ class Combat:
 
     def get_grid_cell(self, screen_pos):
         mx, my = screen_pos
-        gx = (mx - GRID_OFFSET_X) // self.tile_size
-        gy = (my - GRID_OFFSET_Y) // self.tile_size
+        gx = (mx - self.offset_x) // self.tile_size
+        gy = (my - self.offset_y) // self.tile_size
         if 0 <= gx < self.tilemap.cols and 0 <= gy < self.tilemap.rows:
             return gx, gy
         return None
 
     def handle_event(self, event):
+        # Map scrolling with arrow keys — works in any state (player turn,
+        # enemy turn, spell selection). Scrolls by one tile per press.
+        if event.type == pygame.KEYDOWN and event.key in (
+            pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN
+        ):
+            step = self.tile_size
+            if event.key == pygame.K_LEFT:
+                self.scroll_x -= step
+            elif event.key == pygame.K_RIGHT:
+                self.scroll_x += step
+            elif event.key == pygame.K_UP:
+                self.scroll_y -= step
+            elif event.key == pygame.K_DOWN:
+                self.scroll_y += step
+            self._update_scroll()
+            return None
+
         if self.state in ("victory", "defeat"):
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 return "exit"
@@ -491,7 +573,8 @@ class Combat:
 
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE:
-                    self._end_player_turn()
+                    if not getattr(event, "repeat", False):
+                        self._end_player_turn()
                 elif event.key == pygame.K_s and not self.current_combatant.has_acted:
                     self._start_spell_selection()
         return None
@@ -504,8 +587,10 @@ class Combat:
     def _player_attack(self, target_combatant):
         player = self.current_combatant
         target = target_combatant
-        
-        hit, dmg, attack_roll = player.entity.attack_roll(target.entity.get_armor_class())
+
+        advantage = target.entity.consume_effect_tag("advantage_on_next_attack")
+        hit, dmg, attack_roll = player.entity.attack_roll(
+            target.entity.get_armor_class(), advantage=advantage)
         
         if hit:
             target.entity.take_damage(dmg)
@@ -658,8 +743,8 @@ class Combat:
                 if not self.tilemap.in_bounds(x, y):
                     continue
                 rect = pygame.Rect(
-                    GRID_OFFSET_X + x * self.tile_size,
-                    GRID_OFFSET_Y + y * self.tile_size,
+                    self.offset_x + x * self.tile_size,
+                    self.offset_y + y * self.tile_size,
                     self.tile_size,
                     self.tile_size,
                 )
@@ -670,15 +755,15 @@ class Combat:
         self.window.blit(self.background, (0, 0))
         
         # Desenha o mapa
-        self.tilemap.draw(self.window, -GRID_OFFSET_X, -GRID_OFFSET_Y)
+        self.tilemap.draw(self.window, -self.offset_x, -self.offset_y)
         
         # Desenha a grade
         for x in range(self.tilemap.cols + 1):
-            sx = GRID_OFFSET_X + x * self.tile_size
-            pygame.draw.line(self.window, (60,60,60), (sx, GRID_OFFSET_Y), (sx, GRID_OFFSET_Y + self.tilemap.rows * self.tile_size))
+            sx = self.offset_x + x * self.tile_size
+            pygame.draw.line(self.window, (60,60,60), (sx, self.offset_y), (sx, self.offset_y + self.tilemap.rows * self.tile_size))
         for y in range(self.tilemap.rows + 1):
-            sy = GRID_OFFSET_Y + y * self.tile_size
-            pygame.draw.line(self.window, (60,60,60), (GRID_OFFSET_X, sy), (GRID_OFFSET_X + self.tilemap.cols * self.tile_size, sy))
+            sy = self.offset_y + y * self.tile_size
+            pygame.draw.line(self.window, (60,60,60), (self.offset_x, sy), (self.offset_x + self.tilemap.cols * self.tile_size, sy))
 
         if self.state == "player_turn":
             reachable_surface = pygame.Surface(
@@ -686,8 +771,8 @@ class Combat:
             reachable_surface.fill((70, 220, 130, 75))
             for x, y in self._get_reachable_paths(self.current_combatant):
                 rect = pygame.Rect(
-                    GRID_OFFSET_X + x * self.tile_size,
-                    GRID_OFFSET_Y + y * self.tile_size,
+                    self.offset_x + x * self.tile_size,
+                    self.offset_y + y * self.tile_size,
                     self.tile_size,
                     self.tile_size,
                 )
@@ -698,7 +783,7 @@ class Combat:
         # Hover
         if self.hover_cell and self.state == "player_turn":
             hx, hy = self.hover_cell
-            rect = pygame.Rect(GRID_OFFSET_X + hx * self.tile_size, GRID_OFFSET_Y + hy * self.tile_size, self.tile_size, self.tile_size)
+            rect = pygame.Rect(self.offset_x + hx * self.tile_size, self.offset_y + hy * self.tile_size, self.tile_size, self.tile_size)
             pygame.draw.rect(self.window, (255, 255, 255), rect, 2)
 
         # Desenha combatentes
@@ -706,8 +791,8 @@ class Combat:
             if c.is_player:
                 if c.entity.is_dead:
                     # Desenha o ícone do herói morto no tile onde ele morreu
-                    sx = GRID_OFFSET_X + round(c.x * self.tile_size)
-                    sy = GRID_OFFSET_Y + round(c.y * self.tile_size)
+                    sx = self.offset_x + round(c.x * self.tile_size)
+                    sy = self.offset_y + round(c.y * self.tile_size)
                     if self.dead_hero_icon:
                         self.window.blit(self.dead_hero_icon, (sx, sy))
                     else:
@@ -718,8 +803,8 @@ class Combat:
                 if not c.entity.is_alive():
                     # desenhar jogador incapacitado (funcionalidade futura)
                     # Desenha o ícone do herói caído no tile onde ele caiu
-                    sx = GRID_OFFSET_X + round(c.x * self.tile_size)
-                    sy = GRID_OFFSET_Y + round(c.y * self.tile_size)
+                    sx = self.offset_x + round(c.x * self.tile_size)
+                    sy = self.offset_y + round(c.y * self.tile_size)
                     if self.critical_hero_icon:
                         self.window.blit(self.critical_hero_icon, (sx, sy))
                     else:
@@ -738,8 +823,8 @@ class Combat:
                 draw_x = start[0] + (end[0] - start[0]) * progress
                 draw_y = start[1] + (end[1] - start[1]) * progress
 
-            sx = GRID_OFFSET_X + round(draw_x * self.tile_size)
-            sy = GRID_OFFSET_Y + round(draw_y * self.tile_size)
+            sx = self.offset_x + round(draw_x * self.tile_size)
+            sy = self.offset_y + round(draw_y * self.tile_size)
             
             if c.sprite:
                 margin = (self.tile_size - c.sprite.get_width()) // 2
@@ -772,6 +857,10 @@ class Combat:
             hud_text += extra
         text = self.font.render(hud_text, True, GOLD)
         self.window.blit(text, (20, 20))
+
+        # Scroll hint
+        hint = self.small_font.render("Setas: rolar mapa", True, (150, 150, 160))
+        self.window.blit(hint, (self.screen_w - 140, 30))
 
         # Botão Terminar Turno
         if self.state == "player_turn":
@@ -847,6 +936,9 @@ class Combat:
             self.window.blit(sub, (self.screen_w // 2 - sub.get_width() // 2, self.screen_h // 2 + 20))
 
     def run(self):
+        # Enable key repeat so holding an arrow scrolls continuously.
+        # 300ms initial delay, 80ms repeat interval.
+        pygame.key.set_repeat(300, 80)
         clock = pygame.time.Clock()
         running = True
         while running:
@@ -854,9 +946,11 @@ class Combat:
             pygame.display.flip()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
+                    pygame.key.set_repeat(0)  # disable before returning
                     return "quit"
                 res = self.handle_event(event)
                 if res == "exit":
                     running = False
             clock.tick(60)
+        pygame.key.set_repeat(0)  # disable key repeat after combat
         return self.result
