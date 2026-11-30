@@ -5,13 +5,64 @@ import dice
 from effects import Condition, TemporaryEffectMixin
 from equipment import (
     Armor, Equipment, HolySymbol, HolyWater, Potion, RationPack, Ring, Shield, Weapon,
-    holy_symbol,
+    Scroll, holy_symbol,
 )
 from spell import SPELL_LIBRARY
 
 
 # Classes that can only have a specific alignment
 CLASS_ALIGNMENT_RESTRICTIONS = {"Paladin": "Lawful Good"}
+
+CLASS_PROFICIENCIES = {
+    "Barbarian": {
+        "weapons": {"simple", "martial"},
+        "armor": {"light", "medium", "shield"},
+        "saving_throws": {"strength", "constitution"},
+    },
+    "Cleric": {
+        "weapons": {"simple"},
+        "armor": {"light", "medium", "shield"},
+        "saving_throws": {"wisdom", "charisma"},
+    },
+    "Fighter": {
+        "weapons": {"simple", "martial"},
+        "armor": {"light", "medium", "heavy", "shield"},
+        "saving_throws": {"strength", "constitution"},
+    },
+    "Paladin": {
+        "weapons": {"simple", "martial"},
+        "armor": {"light", "medium", "heavy", "shield"},
+        "saving_throws": {"wisdom", "charisma"},
+    },
+    "Ranger": {
+        "weapons": {"simple", "martial"},
+        "armor": {"light", "medium", "shield"},
+        "saving_throws": {"strength", "dexterity"},
+    },
+    "Rogue": {
+        "weapons": {
+            "simple", "hand crossbow", "longsword", "rapier", "shortsword",
+        },
+        "armor": {"light"},
+        "saving_throws": {"dexterity", "intelligence"},
+    },
+    "Sorcerer": {
+        "weapons": {"dagger", "dart", "sling", "quarterstaff", "light crossbow"},
+        "armor": set(),
+        "saving_throws": {"constitution", "charisma"},
+    },
+    "Wizard": {
+        "weapons": {"dagger", "dart", "sling", "quarterstaff", "light crossbow"},
+        "armor": set(),
+        "saving_throws": {"intelligence", "wisdom"},
+    },
+}
+
+SAVING_THROW_ABILITIES = {
+    "fortitude": "constitution",
+    "reflex": "dexterity",
+    "will": "wisdom",
+}
 
 PREPARED_SPELL_LIMITS = {
     "Wizard": (4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 18, 19, 21, 22, 23, 24, 25),
@@ -20,6 +71,32 @@ PREPARED_SPELL_LIMITS = {
     "Paladin": (2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15),
     "Ranger": (2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15),
 }
+
+MAX_EXHAUSTION_LEVEL = 5
+EXHAUSTION_PENALTY_PER_LEVEL = 4
+EXPERIENCE_THRESHOLDS = {
+    1: 0,
+    2: 300,
+    3: 900,
+    4: 2_700,
+    5: 6_500,
+    6: 14_000,
+    7: 23_000,
+    8: 34_000,
+    9: 48_000,
+    10: 64_000,
+    11: 85_000,
+    12: 100_000,
+    13: 120_000,
+    14: 140_000,
+    15: 165_000,
+    16: 195_000,
+    17: 225_000,
+    18: 265_000,
+    19: 305_000,
+    20: 355_000,
+}
+MAX_CHARACTER_LEVEL = max(EXPERIENCE_THRESHOLDS)
 
 class Character(TemporaryEffectMixin):
     """
@@ -52,6 +129,7 @@ class Character(TemporaryEffectMixin):
         self.temporary_hp = 0
         self.base_attack_bonus = 0
         self._armor_class_bonus = 0
+        self.proficiency_bonus = 2  # Default starting proficiency bonus for level 1 characters
         self.speed = 30
         
         # Saving throws (Fortitude, Reflex, Will)
@@ -85,6 +163,7 @@ class Character(TemporaryEffectMixin):
 
         # Conditions and death state
         self.conditions = Condition.NONE
+        self.exhaustion_level = 0
         self._init_temporary_effects()
         self.dying = False          # True enquanto está fazendo death saves
         self.stable = False         # True após 3 sucessos, ainda unconscious
@@ -131,6 +210,7 @@ class Character(TemporaryEffectMixin):
 
     def _update_derived_stats(self):
         """Update HP, AC, and other derived stats based on abilities"""
+        self.proficiency_bonus = min(6, 2 + (self.level - 1) // 4)
         con_mod = self.get_ability_modifier('constitution')
         
         # Update HP based on class and constitution
@@ -288,8 +368,108 @@ class Character(TemporaryEffectMixin):
         
         # Unarmed damage
         return "1d3"
-        
-    def attack_roll(self, target_ac, weapon_damage=None, advantage=False):
+
+    def weapon_proficiencies(self):
+        """Return the weapon categories and individual weapons for this class."""
+        return CLASS_PROFICIENCIES.get(
+            self.char_class, {}).get("weapons", set())
+
+    def armor_proficiencies(self):
+        """Return the armor categories and shield training for this class."""
+        return CLASS_PROFICIENCIES.get(
+            self.char_class, {}).get("armor", set())
+
+    def saving_throw_proficiencies(self):
+        """Return the abilities in which this class is proficient."""
+        return CLASS_PROFICIENCIES.get(
+            self.char_class, {}).get("saving_throws", set())
+
+    def is_weapon_proficient(self, weapon=None):
+        """Return whether the character is proficient with a weapon."""
+        weapon = self.equipped_weapon if weapon is None else weapon
+        if weapon is None:
+            return True
+        if not isinstance(weapon, Weapon):
+            return False
+        proficiencies = self.weapon_proficiencies()
+        category = "martial" if weapon.martial else "simple"
+        return category in proficiencies or weapon.name.casefold() in proficiencies
+
+    def is_armor_proficient(self, equipment=None):
+        """Return whether the character can use equipped armor or a shield."""
+        if equipment is None:
+            return all(
+                self.is_armor_proficient(item)
+                for item in (self.equipped_armor, self.equipped_shield)
+                if item is not None
+            )
+        if isinstance(equipment, Shield):
+            return "shield" in self.armor_proficiencies()
+        if isinstance(equipment, Armor):
+            return equipment.category in self.armor_proficiencies()
+        return False
+
+    def is_proficient_with(self, equipment):
+        """Return proficiency with a weapon, armor, or shield."""
+        if isinstance(equipment, Weapon):
+            return self.is_weapon_proficient(equipment)
+        if isinstance(equipment, (Armor, Shield)):
+            return self.is_armor_proficient(equipment)
+        return False
+
+    def saving_throw_modifier(self, save_type):
+        """Return the d20 modifier for an ability-based saving throw."""
+        ability = SAVING_THROW_ABILITIES.get(save_type, save_type).lower()
+        if ability not in {
+            "strength", "dexterity", "constitution",
+            "intelligence", "wisdom", "charisma",
+        }:
+            raise ValueError(f"Unknown saving throw: {save_type}")
+        modifier = self.get_ability_modifier(ability)
+        if ability in self.saving_throw_proficiencies():
+            modifier += self.proficiency_bonus
+        return modifier
+
+    @property
+    def exhaustion_penalty(self):
+        return self.exhaustion_level * EXHAUSTION_PENALTY_PER_LEVEL
+
+    def add_exhaustion(self, levels=1):
+        if type(levels) is not int or levels <= 0:
+            raise ValueError("Exhaustion levels must be a positive integer")
+        if self.is_dead:
+            return self.exhaustion_level
+        self.exhaustion_level = min(
+            MAX_EXHAUSTION_LEVEL, self.exhaustion_level + levels,
+        )
+        if self.exhaustion_level >= MAX_EXHAUSTION_LEVEL:
+            self._die()
+        return self.exhaustion_level
+
+    def recover_exhaustion(self, levels=1):
+        if type(levels) is not int or levels <= 0:
+            raise ValueError("Recovery levels must be a positive integer")
+        if self.is_dead:
+            return 0
+        recovered = min(levels, self.exhaustion_level)
+        self.exhaustion_level -= recovered
+        return recovered
+
+    def roll_attack_check(self, modifier=0):
+        """Roll an attack d20, ignoring exhaustion on a natural 20."""
+        roll = dice.d20(1, modifier)
+        if roll - modifier != 20:
+            roll -= self.exhaustion_penalty
+        return roll
+
+    def roll_initiative(self):
+        """Roll initiative with the character's exhaustion penalty."""
+        modifier = self.get_ability_modifier("dexterity")
+        return dice.d20(1, modifier) - self.exhaustion_penalty
+
+    def attack_roll(
+        self, target_ac, weapon_damage=None, advantage=False, disadvantage=False
+    ):
         """
         Make an attack roll against a target.
         
@@ -315,12 +495,26 @@ class Character(TemporaryEffectMixin):
             elif weapon.ranged:
                 ability_mod = dex_mod
             weapon_bonus = weapon.magic_bonus
-        attack_bonus = self.base_attack_bonus + self.get_effect_modifier("attack")
+        proficiency_bonus = (
+            self.proficiency_bonus
+            if using_equipped_weapon and self.is_weapon_proficient()
+            else 0
+        )
+        attack_bonus = (
+            self.base_attack_bonus
+            + proficiency_bonus
+            + self.get_effect_modifier("attack")
+        )
         attack_modifier = attack_bonus + ability_mod + weapon_bonus
-        attack_roll = dice.d20(1, attack_modifier)
-        if advantage:
-            second_roll = dice.d20(1, attack_modifier)
+        attack_roll = self.roll_attack_check(attack_modifier)
+        advantage = advantage or bool(self.conditions & Condition.INVISIBLE)
+        disadvantage = disadvantage or not self.is_armor_proficient()
+        if advantage and not disadvantage:
+            second_roll = self.roll_attack_check(attack_modifier)
             attack_roll = max(attack_roll, second_roll)
+        elif disadvantage and not advantage:
+            second_roll = self.roll_attack_check(attack_modifier)
+            attack_roll = min(attack_roll, second_roll)
         
         if attack_roll >= target_ac:
             # Hit! Roll damage
@@ -389,7 +583,8 @@ class Character(TemporaryEffectMixin):
         if not self.dying:
             return None, False, False
 
-        roll = dice.d20()                      # d20 puro, sem modificadores
+        natural_roll = dice.d20()
+        roll = natural_roll - self.exhaustion_penalty
         if roll >= self.death_save_dc:
             self.death_successes += 1
             success = True
@@ -398,12 +593,12 @@ class Character(TemporaryEffectMixin):
             success = False
 
         # 20 natural: apenas estabiliza imediatamente
-        if roll == 20:
+        if natural_roll == 20:
             self._stabilize()
             return True, True, False
 
         # 1 natural: conta como duas falhas
-        if roll == 1:
+        if natural_roll == 1:
             self.death_failures += 1
 
         if self.death_failures >= 3:
@@ -444,9 +639,10 @@ class Character(TemporaryEffectMixin):
 
     def end_combat(self):
         """Restaura o personagem estabilizado ao final do combate."""
-        if self.stable and not self.is_dead:
+        if (self.stable or self.dying) and not self.is_dead:
             self.current_hp = 1
             self.stable = False
+            self.dying = False
             self.conditions &= ~Condition.UNCONSCIOUS
             self.conditions &= ~Condition.INCAPACITATED
 
@@ -495,15 +691,22 @@ class Character(TemporaryEffectMixin):
         Returns:
             Roll result
         """
-        bonus = self.get_effect_modifier("saving_throw")
-        if save_type == 'fortitude':
-            return dice.d20(1, self.fortitude_save + bonus)
-        elif save_type == 'reflex':
-            return dice.d20(1, self.reflex_save + bonus)
-        elif save_type == 'will':
-            return dice.d20(1, self.will_save + bonus)
-        else:
-            return dice.d20()
+        modifier = (
+            self.saving_throw_modifier(save_type)
+            + self.get_effect_modifier("saving_throw")
+        )
+        roll = dice.d20(1, modifier)
+        ability = SAVING_THROW_ABILITIES.get(save_type, save_type).lower()
+        if (
+            ability in {"strength", "dexterity"}
+            and not self.is_armor_proficient()
+        ):
+            roll = min(roll, dice.d20(1, modifier))
+        return roll - self.exhaustion_penalty
+
+    def saving_throw_against_magic(self, save_type):
+        """Make a saving throw against a magical effect."""
+        return self.saving_throw(save_type)
             
     def add_item(self, item):
         """Add item to inventory"""
@@ -513,6 +716,8 @@ class Character(TemporaryEffectMixin):
             raise ValueError("A used potion cannot be added to inventory")
         if isinstance(item, HolyWater) and item.used:
             raise ValueError("Used holy water cannot be added to inventory")
+        if isinstance(item, Scroll) and item.used:
+            raise ValueError("A used scroll cannot be added to inventory")
         self.inventory.append(item)
 
     def equip(self, item, slot=None):
@@ -629,13 +834,16 @@ class Character(TemporaryEffectMixin):
                 return self.use_inventory_item(item, target)
         return None
 
-    def use_inventory_item(self, item, target=None):
+    def use_inventory_item(self, item, target=None, spell=None):
         """Use a specific inventory object on this character or a target."""
         if not any(existing is item for existing in self.inventory):
             raise ValueError("Item is not in the inventory")
         if not callable(getattr(item, 'use', None)):
             raise TypeError(f"{item.name} cannot be used as a consumable")
-        effect = item.use(self if target is None else target)
+        if isinstance(item, Scroll):
+            effect = item.use(self, target, spell)
+        else:
+            effect = item.use(self if target is None else target)
         if item.consumable and not (isinstance(item, RationPack) and item.quantity > 0):
             self.remove_item(item)
         return effect
@@ -701,6 +909,8 @@ class Character(TemporaryEffectMixin):
             
     def can_cast_spell(self, spell):
         """Check if character can cast a spell"""
+        if not self.is_armor_proficient():
+            return False
         if spell not in self.known_spells:
             return False
         if (self.char_class in PREPARED_SPELL_LIMITS and spell.level > 0
@@ -734,6 +944,8 @@ class Character(TemporaryEffectMixin):
         
     def long_rest(self):
         """Long rest to restore all HP and spell slots"""
+        if self.is_dead:
+            return
         self.clear_temporary_effects()
         self.current_hp = self.max_hp
         self._update_derived_stats()  # Restore spell slots
@@ -766,12 +978,18 @@ class Character(TemporaryEffectMixin):
     def gain_experience(self, xp):
         """Gain experience points"""
         self.experience += xp
-        # Simple level up at 1000 XP per level
-        while self.experience >= self.level * 1000:
-            self.level_up()
+
+    @property
+    def can_level_up(self):
+        return (
+            self.level < MAX_CHARACTER_LEVEL
+            and self.experience >= EXPERIENCE_THRESHOLDS[self.level + 1]
+        )
             
     def level_up(self):
         """Level up the character"""
+        if self.level >= MAX_CHARACTER_LEVEL:
+            return
         self.level += 1
         self._update_derived_stats()
         if self.char_class == "Sorcerer":
@@ -797,8 +1015,9 @@ class Character(TemporaryEffectMixin):
             # Combat Stats
             sheet += "COMBAT STATS:\n"
             sheet += f"  Hit Points:        {self.current_hp}/{self.max_hp}\n"
-            sheet += f"  Armor Class:       {self.get_armor_class()}"
+            sheet += f"  Armor Class:       {self.get_armor_class()}\n"
             sheet += f"  Base Attack Bonus: +{self.base_attack_bonus}\n"
+            sheet += f"  Exhaustion:        {self.exhaustion_level}/5\n"
             sheet += f"  Experience:        {self.experience} XP\n"
             sheet += f"  Gold:              {self.gold} gp\n\n"
             
@@ -813,9 +1032,22 @@ class Character(TemporaryEffectMixin):
             
             # Saving Throws
             sheet += "SAVING THROWS:\n"
-            sheet += f"  Fortitude: +{self.fortitude_save}\n"
-            sheet += f"  Reflex:    +{self.reflex_save}\n"
-            sheet += f"  Will:      +{self.will_save}\n\n"
+            for label, ability in (
+                ("Strength", "strength"),
+                ("Dexterity", "dexterity"),
+                ("Constitution", "constitution"),
+                ("Intelligence", "intelligence"),
+                ("Wisdom", "wisdom"),
+                ("Charisma", "charisma"),
+            ):
+                proficient = ability in self.saving_throw_proficiencies()
+                marker = "*" if proficient else ""
+                sheet += (
+                    f"  {label}: "
+                    f"{self.saving_throw_modifier(ability):+d}{marker}\n"
+                )
+            sheet += "\n"
+            sheet += f"  Proficiency Bonus: +{self.proficiency_bonus}\n\n"
             
             # Equipment
             sheet += "EQUIPMENT:\n"

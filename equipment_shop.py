@@ -27,11 +27,17 @@ class ShopItem:
 
 CATALOG = (
     ShopItem("Espada longa",
-             lambda: Weapon("Longsword", 15, 3, "1d8", "slashing"), "weapon"),
+             lambda: Weapon(
+                 "Longsword", 15, 3, "1d8", "slashing",
+                 martial=True, versatile=True),
+             "weapon"),
     ShopItem("Adaga",
              dagger, "weapon"),
     ShopItem("Espada curta",
-             lambda: Weapon("Shortsword", 10, 2, "1d6", "piercing", finesse=True), "weapon"),
+             lambda: Weapon(
+                 "Shortsword", 10, 2, "1d6", "piercing",
+                 finesse=True, martial=True, light=True),
+             "weapon"),
     ShopItem("Machado grande",
              greataxe, "weapon"),
     ShopItem("Peitoral",

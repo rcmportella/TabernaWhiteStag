@@ -143,12 +143,32 @@ class MapScreen(Screen):
 
     def _draw_label(self, window, text, color=TEXT):
         font = pygame.font.Font(None, 30)
-        surface = font.render(text, True, color)
-        rect = surface.get_rect(midtop=(window.get_width() // 2, 20))
+        max_width = window.get_width() - 48
+        lines = []
+        line = ""
+        for word in text.split():
+            candidate = f"{line} {word}".strip()
+            if line and font.size(candidate)[0] > max_width:
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        if line or not lines:
+            lines.append(line)
+        surfaces = [font.render(part, True, color) for part in lines]
+        content_width = max(surface.get_width() for surface in surfaces)
+        content_height = font.get_linesize() * len(surfaces)
+        rect = pygame.Rect(
+            (window.get_width() - content_width) // 2,
+            20,
+            content_width,
+            content_height,
+        )
         panel = rect.inflate(24, 16)
         pygame.draw.rect(window, (20, 14, 10), panel, border_radius=6)
         pygame.draw.rect(window, GOLD, panel, 2, border_radius=6)
-        window.blit(surface, rect)
+        for index, surface in enumerate(surfaces):
+            window.blit(surface, (rect.x, rect.y + index * font.get_linesize()))
 
     # --- input -----------------------------------------------------------
     def handle_event(self, event: pygame.event.Event) -> Transition:
@@ -169,7 +189,7 @@ class MapScreen(Screen):
 # ---------------------------------------------------------------------------
 class OutsideScreen(MapScreen):
     """The streets of Guluvia town. Hotspots lead to the tavern, blacksmith,
-    temple, plaza, castle, or out of town to the county map."""
+    plaza."""
     tag = "outside"
     BACKGROUND_FILE = "Guluvia.png"
 
@@ -178,14 +198,8 @@ class OutsideScreen(MapScreen):
                 on_click=lambda ctx: Transition.replace(_tavern_screen(ctx))),
         Hotspot("Loja de armas e armaduras", pygame.Rect(1270, 520, 266, 445),
                 on_click=_push_blacksmith),
-        Hotspot("Templo", pygame.Rect(970, 320, 300, 385),
-                on_click=_push_dialog("pelor")),
         Hotspot("Estátua — Praça", pygame.Rect(805, 560, 95, 235),
                 on_click=_to("plaza")),
-        Hotspot("Castelo", pygame.Rect(700, 0, 490, 260),
-                on_click=_push_dialog("castle")),
-        Hotspot("Saída da cidade", pygame.Rect(1255, 940, 250, 52),
-                on_click=_to("county")),
     ]
 
 
@@ -196,24 +210,28 @@ class PlazaScreen(MapScreen):
     BACKGROUND_FILE = "PlazadeGuluvia.png"
 
     HOTSPOTS = [
-        Hotspot("Loja de Edrick", pygame.Rect(650, 575, 490, 220),
-                on_click=_push_dialog("edrick")),
-        Hotspot("Mercado", pygame.Rect(0, 520, 325, 210),
-                message="Mercado: disponível futuramente."),
-        Hotspot("Templo de Pelor", pygame.Rect(560, 120, 420, 500),
-                on_click=_push_dialog("pelor")),
-        Hotspot("Saída da cidade", pygame.Rect(1250, 490, 135, 220),
-                on_click=_to("county")),
+        Hotspot("Loja do Edrick", pygame.Rect(698, 599, 442, 237),
+            on_click=_push_dialog("edrick")),
+        Hotspot("Loja de Magica", pygame.Rect(11, 551, 309, 293),
+            on_click=_push_dialog("marten")),
+        Hotspot("Templo de Pelor", pygame.Rect(612, 230, 425, 357),
+            on_click=_push_dialog("pelor")),
+        Hotspot("Castelo de Guluvia", pygame.Rect(237, 51, 367, 198),
+            on_click=_push_dialog("castle")),
+        Hotspot("Casa do Grick", pygame.Rect(174, 392, 191, 155),
+            on_click=_push_dialog("grick")),
+        Hotspot("Saida de Guluvia", pygame.Rect(1198, 426, 223, 280),
+            on_click=_to("county")),
         # Walk back to the streets.
-        Hotspot("Ruas de Guluvia", pygame.Rect(0, 0, 100, 100),
-                on_click=_to("outside")),
+        Hotspot("Plaza da Taverna", pygame.Rect(1447, 244, 85, 774),
+            on_click=_to("outside")),
     ]
 
 
 # ---------------------------------------------------------------------------
 # MereScreen — the haunted village of Mere.
 #
-# On first visit (mere_plaza_cleared is False), auto-opens the haunted
+# On first visit, before Mere's quest is ready, auto-opens the haunted
 # encounter dialog. On subsequent visits, the player can click the
 # "Centro da aldeia" hotspot to re-open the dialog (which starts at the
 # "plazacleared" node), or click the road to go back to the county map.
@@ -231,7 +249,11 @@ class MereScreen(MapScreen):
 
     def on_enter(self) -> None:
         # Auto-open the encounter on first visit only.
-        if not getattr(self.ctx, "mere_plaza_cleared", False):
+        from quests import MERE_QUEST_ID
+        if not (
+            self.ctx.quest_ready(MERE_QUEST_ID)
+            or self.ctx.quest_completed(MERE_QUEST_ID)
+        ):
             from adapters import DialogScreen
             dialog = DIALOG_FACTORIES["mere_haunted"](self.ctx)
             dialog.start_dialog()
@@ -270,6 +292,11 @@ class CountyScreen(MapScreen):
         entry = COUNTY_LOCATIONS[location_tag]
         current = ctx.county_location
 
+        locked_message = county_location_lock_message(ctx, location_tag)
+        if locked_message:
+            ctx.map_message = locked_message
+            return NONE
+
         # Clicking where you already are → enter that location.
         if location_tag == current:
             factory = entry.get("enter")
@@ -291,13 +318,36 @@ class CountyScreen(MapScreen):
 
     # --- draw the current-location marker --------------------------------
     def _draw_extras(self, window: pygame.Surface) -> None:
+        image_rect = self.image_rect()
+        scale_x = image_rect.width / self.MAP_SIZE[0]
+        scale_y = image_rect.height / self.MAP_SIZE[1]
+        font = pygame.font.Font(None, 24)
+        locked_surface = pygame.Surface((1, 1), pygame.SRCALPHA)
+        locked_surface.fill((60, 10, 10, 150))
+        for location_tag, entry in COUNTY_LOCATIONS.items():
+            if not county_location_lock_message(self.ctx, location_tag):
+                continue
+            rect = entry["rect"]
+            screen_rect = pygame.Rect(
+                image_rect.x + rect.x * scale_x,
+                image_rect.y + rect.y * scale_y,
+                rect.width * scale_x,
+                rect.height * scale_y,
+            )
+            window.blit(
+                pygame.transform.scale(locked_surface, screen_rect.size),
+                screen_rect,
+            )
+            pygame.draw.rect(window, (170, 55, 55), screen_rect, 2)
+            label = font.render("Bloqueado", True, (235, 180, 180))
+            window.blit(
+                label,
+                label.get_rect(midtop=(screen_rect.centerx, screen_rect.bottom + 4)),
+            )
+
         entry = COUNTY_LOCATIONS.get(self.ctx.county_location)
         if entry is None:
             return
-        image_rect = self.image_rect()
-        # Scale the hotspot rect from map coordinates to screen coordinates.
-        scale_x = image_rect.width / self.MAP_SIZE[0]
-        scale_y = image_rect.height / self.MAP_SIZE[1]
         rect = entry["rect"]
         screen_rect = pygame.Rect(
             image_rect.x + rect.x * scale_x,
@@ -342,6 +392,8 @@ COUNTY_LOCATIONS = {
         "label": "Mere",
         "rect": pygame.Rect(679, 384, 61, 64),
         "enter": lambda ctx: MereScreen(ctx),
+        "required_quest": "mere_haunting",
+        "required_quest_stage": "investigate_mere",
     },
     "onsau": {
         "label": "ON'Sau",
@@ -362,8 +414,35 @@ COUNTY_LOCATIONS = {
         "label": "Palácio da Princesa de Prata",
         "rect": pygame.Rect(120, 160, 160, 140),
         "enter": None,
+        "required_quest": "silver_scepter",
+        "required_quest_stage": "investigate_silver_palace",
     },
 }
+
+
+def county_location_lock_message(ctx, location_tag: str) -> str | None:
+    """Return why a destination is unavailable, or None when travel is allowed."""
+    entry = COUNTY_LOCATIONS[location_tag]
+    quest_id = entry.get("required_quest")
+    if not quest_id:
+        return None
+    required_stage = entry.get("required_quest_stage")
+    progress = ctx.quests.progress(quest_id)
+    stage_reached = (
+        required_stage is None
+        or progress.stage == required_stage
+        or ctx.quests.is_completed(quest_id)
+        or ctx.quests.is_ready(quest_id)
+    )
+    if ctx.quests.is_active(quest_id) and stage_reached:
+        return None
+    if ctx.quests.is_completed(quest_id):
+        return None
+    quest = ctx.quests.definition(quest_id)
+    return (
+        f"{entry['label']} está bloqueado. "
+        f"Aceite a missão \"{quest.title}\" primeiro."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +494,12 @@ def build_travel_dialog(ctx, location_tag: str, label: str, days: int):
     )
 
     def _do_travel(dialog):
+        locked_message = county_location_lock_message(ctx, location_tag)
+        if locked_message:
+            ctx.map_message = locked_message
+            dialog.close()
+            return
+        ctx.map_message = ctx.party.consume_travel_rations(days)
         ctx.county_location = location_tag
         factory = COUNTY_LOCATIONS[location_tag]["enter"]
         dialog.pending_transition = Transition.replace(factory(ctx))

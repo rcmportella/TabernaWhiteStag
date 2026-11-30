@@ -25,6 +25,7 @@ import pygame
 from character_creation import BUTTON, GOLD, TEXT, run_character_creation, RESULT_NEXT, RESULT_QUIT
 from game_context import GameContext
 from party import Party
+from quests import QuestJournal
 from savegame import (
     SAVE_PATH, SaveError, last_saved_slot, load_game as load_saved_game,
     slot_exists, slot_path,
@@ -39,6 +40,8 @@ from pause_menu import BOX, NO_BUTTON, YES_BUTTON
 import castle   # noqa: F401  (registers "castle" dialog)
 import pelor    # noqa: F401  (registers "pelor" dialog)
 import edrick   # noqa: F401  (registers "edrick" dialog)
+import marten   # noqa: F401  (registers "marten" dialog)
+import grick   # noqa: F401  (registers "grick" dialog)
 import MereHaunted  # noqa: F401  (registers "mere_haunted" dialog)
 import tavern   # noqa: F401  (registers "theron" + "aveline" dialogs; defines TavernScreen)
 
@@ -182,17 +185,11 @@ class TitleScreen(Screen):
         self.ctx.party = Party(character)
         self.ctx.recruits = []
         self.ctx._build_recruits()
-        self.ctx.accepted_quests = set()
+        self.ctx.quests = QuestJournal()
         self.ctx.theron_intro_seen = False
         self.ctx.theron_rumors_heard = set()
         self.ctx.aveline_intro_seen = False
         self.ctx.aveline_rumors_heard = set()
-        self.ctx.mere_quest_accepted = False
-        self.ctx.mere_quest_completed = False
-        self.ctx.palace_quest_accepted = False
-        self.ctx.palace_quest_completed = False
-        self.ctx.edrick_mission_accepted = False
-        self.ctx.edrick_cellar_cleared = False
         self.ctx.save_slot = None
         # Replace title with the tavern, then push Theron's intro dialog on
         # top. Returning a list applies both in one frame.
@@ -259,7 +256,7 @@ def _build_context() -> GameContext:
     tavern_bg = pygame.image.load(
         str(Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png")
     ).convert()
-    npc_portrait_names = ("Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss")
+    npc_portrait_names = ("Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss", "Grick", "Marten")
     npc_portraits_dir = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
     npc_portraits = {
         name: pygame.transform.smoothscale(

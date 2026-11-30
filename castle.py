@@ -19,6 +19,7 @@ from pathlib import Path
 import pygame
 
 from dialog import Dialog, DialogNode, Choice
+from quests import MERE_QUEST_ID, PALACE_QUEST_ID
 from screens import Transition
 from guluvia import register_dialog
 
@@ -30,7 +31,7 @@ BACKGROUND = (
     / "CastleGuluvia.png"
 )
 
-MERE_QUEST = " A Baronesa D'Hmiss precisa de ajuda com um problema em suas terras."
+MERE_QUEST = MERE_QUEST_ID
 
 BARONESA_DHMISS_INTRO = (
     "Muito bem, eu suponho que vocês estão em busca de trabalho. Eu tenho algumas tarefas que podem interessar a vocês.",
@@ -59,14 +60,18 @@ BARONESA_DHMISS_PALACE = (
 # the screen underneath. So ``_leave`` only needs to mutate game state and
 # call ``dialog.close()`` — no explicit transition needed.
 #
-# ``_leave_to_the_palace_finished`` sets ``palace_quest_completed``; the
-# original code left a "FIM DE JOGO?" comment there. To actually end the
-# game, set ``dialog.pending_transition = Transition.quit()`` before close.
+# Quest transitions are recorded in the shared quest journal.
 
 def _leave(dialog):
     """Accept the Mere quest and close (returns to the screen underneath)."""
     host = dialog.host
-    host.mere_quest_accepted = True
+    host.accept_quest(MERE_QUEST_ID)
+    host.quests.advance(MERE_QUEST_ID, "investigate_mere")
+    dialog.close()
+
+def _leave_in_shame(dialog):
+    if dialog.host.quest_active(MERE_QUEST_ID):
+        dialog.host.quests.abandon(MERE_QUEST_ID)
     dialog.close()
 
 
@@ -74,7 +79,9 @@ def _leave_to_the_palace(dialog):
     """Reward for completing the Mere quest; accept the Palace quest; close."""
     host = dialog.host
     host.hero.add_gold(1000)
-    host.palace_quest_accepted = True
+    host.complete_quest(MERE_QUEST_ID, "reported_to_baroness")
+    host.accept_quest(PALACE_QUEST_ID)
+    host.quests.advance(PALACE_QUEST_ID, "investigate_silver_palace")
     dialog.close()
 
 
@@ -87,16 +94,25 @@ def _leave_to_the_palace_finished(dialog):
     #   dialog.pending_transition = Transition.quit()
     host = dialog.host
     host.hero.add_gold(1000)
-    host.palace_quest_completed = True
+    host.complete_quest(PALACE_QUEST_ID)
     dialog.close()
 
 
 # --- dialog builder --------------------------------------------------------
 def build_castle_dialog(host) -> Dialog:
+    if host.hero.level < 2:
+        baroness_line = ("Que grupo patético! Se vocês estão pensando em me impressionar, vão ter que tentar muito mais. Os últimos que enviei para Mere não voltaram, imaginem um bando de fracotes como vocês. Voltem quando forem mais fortes.")
+    else:
+        baroness_line = ("Ah, vejo que vocês estão mais preparados agora. Talvez possam ser úteis em Mere.")
     nodes = [
         DialogNode("Mere01",
-            lines=[("Baronesa DHmiss", BARONESA_DHMISS_INTRO[0])],
-            portrait=host.npc_portraits["BaronesaDHmiss"], auto_next="Mere01_1"),
+            lines=[("Baronesa DHmiss", baroness_line)],
+            portrait=host.npc_portraits["BaronesaDHmiss"],
+            choices=[Choice("Aceitar a missão", enabled=host.hero.level >= 2,
+                            hint="Você precisa ser pelo menos nível 2.",
+                            target="Mere01_1"),
+                    Choice("Recusar a missão", target=_leave_in_shame)]
+            ),
         DialogNode("Mere01_1",
             lines=[(host.hero.name, BARONESA_DHMISS_INTRO[1])],
             portrait=host.hero.portrait, auto_next="Mere01_2"),
@@ -175,18 +191,34 @@ def build_castle_dialog(host) -> Dialog:
                 (host.hero.name, "Obrigado, minha Senhora."),
             ],
             choices=[Choice("Até logo", target=_leave_to_the_palace_finished)]),
+        DialogNode("PalaceReported",
+            lines=[(
+                "Baronesa DHmiss",
+                "O Cetro de Prata está seguro. O baronato não esquecerá seus serviços.",
+            )],
+            choices=[Choice("Até logo", target=_leave_in_shame)]),
     ]
 
-    if not host.mere_quest_accepted:
+    mere_progress = host.quests.progress(MERE_QUEST_ID)
+    if (
+        host.quests.is_available(MERE_QUEST_ID)
+        or host.quest_active(MERE_QUEST_ID)
+        and not host.quest_ready(MERE_QUEST_ID)
+        and not mere_progress.stage
+    ):
         start = "Mere01"
-    elif not host.mere_quest_completed:
+    elif host.quests.is_active(MERE_QUEST_ID) and not host.quest_ready(MERE_QUEST_ID):
         start = "MereUnfinished"
-    elif not host.palace_quest_accepted:
+    elif host.quest_ready(MERE_QUEST_ID):
         start = "Palace"
-    elif not host.palace_quest_completed:
+    elif host.quests.is_available(PALACE_QUEST_ID):
+        start = "Palace"
+    elif host.quest_active(PALACE_QUEST_ID) and not host.quest_ready(PALACE_QUEST_ID):
         start = "PalaceUnfinished"
-    else:
+    elif host.quest_ready(PALACE_QUEST_ID):
         start = "PalaceFinished"
+    else:
+        start = "PalaceReported"
 
     return Dialog(
         nodes,

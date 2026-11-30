@@ -11,8 +11,14 @@ test_*.py
 !test_equipment_shop.py
 !test_rings.py
 !test_party_sheet.py
+!test_party_view_inventory.py
+!test_travel_rations.py
+!test_quest_rewards.py
+!test_character_progression.py
+!test_travel_rations.py
 !test_blacksmith.py
 !test_spell_metadata.py
+!test_combat_invisibility.py
 !test_character_creation.py
 *_test.py
 savegame.json

@@ -21,6 +21,7 @@ from store import Store
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from monster import GiantRat
+from quests import EDRICK_QUEST_ID
 from screens import Transition
 from guluvia import register_dialog
 
@@ -28,9 +29,7 @@ from guluvia import register_dialog
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "LojadoEdrick.png"
 BASEMENT_MAP = Path(__file__).resolve().parent / "edrickcellar.json"
 
-EDRICK_QUEST = (
-    "Procure Edrick Compra-Tudo no mercado. Ele está procurando ajuda e paga bem por isso."
-)
+EDRICK_QUEST = "edrick_cellar"
 EDRICK_INTRO = ("É você que Theron enviou para me ajudar a resolver um probleminha?",)
 EDRICK_MISSION_BRIEFING = (
     "Ótimo, isto será fácil para você e seus companheiros. A última carga que "
@@ -91,7 +90,7 @@ def _enter_basement(dialog):
     result = combat.run()
 
     if result == "victory":
-        host.edrick_cellar_cleared = True
+        host.complete_quest(EDRICK_QUEST_ID)
         return "cellar_cleared"
     # defeat or quit — signal end-of-game and close the dialog.
     host.game_over = True
@@ -105,8 +104,8 @@ def build_edrick_dialog(host) -> Dialog:
     )
 
     def _accept(_dialog):
-        host.accepted_quests.add(EDRICK_QUEST)
-        host.edrick_mission_accepted = True
+        host.accept_quest(EDRICK_QUEST_ID)
+        host.quests.advance(EDRICK_QUEST_ID, "awaiting_cellar")
         return "to_shop"
 
     nodes = [
@@ -154,7 +153,15 @@ def build_edrick_dialog(host) -> Dialog:
         ),
     ]
 
-    start = "menu" if host.edrick_cellar_cleared else "intro0"
+    if host.quest_completed(EDRICK_QUEST_ID):
+        start = "menu"
+    elif (
+        host.quest_active(EDRICK_QUEST_ID)
+        and host.quests.progress(EDRICK_QUEST_ID).stage
+    ):
+        start = "to_shop"
+    else:
+        start = "intro0"
     return Dialog(nodes, start, background,
                   default_portrait=host.npc_portraits["Edrick"], host=host)
 

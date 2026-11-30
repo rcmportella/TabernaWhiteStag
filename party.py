@@ -2,7 +2,7 @@
 Party management system for the player's group of characters
 """
 from character import Character
-from equipment import Equipment
+from equipment import Equipment, RationPack
 
 
 class Party:
@@ -69,6 +69,71 @@ class Party:
         """Get total gold from all party members"""
         return sum(m.gold for m in self.members)
 
+    def consume_travel_rations(self, days):
+        """Consume shared meals for each living party member during travel."""
+        if type(days) is not int or days < 0:
+            raise ValueError("Travel days must be a non-negative integer")
+        if days == 0:
+            return ""
+
+        members = [member for member in self.members if not member.is_dead]
+        starved = set()
+        recovered = {}
+        deaths = set()
+        meals_consumed = 0
+
+        for _ in range(days):
+            for member in sorted(
+                    members, key=lambda party_member: -party_member.exhaustion_level):
+                if member.is_dead:
+                    continue
+                ration_owner = None
+                ration = None
+                for owner in self.members:
+                    ration = next(
+                        (item for item in owner.inventory
+                         if isinstance(item, RationPack) and item.quantity > 0),
+                        None,
+                    )
+                    if ration is not None:
+                        ration_owner = owner
+                        break
+
+                if ration is None:
+                    member.add_exhaustion()
+                    starved.add(member)
+                    if member.is_dead:
+                        deaths.add(member)
+                    continue
+
+                previous_exhaustion = member.exhaustion_level
+                ration.use(member)
+                meals_consumed += 1
+                if member.exhaustion_level < previous_exhaustion:
+                    recovered[member] = recovered.get(member, 0) + (
+                        previous_exhaustion - member.exhaustion_level
+                    )
+                if ration.quantity == 0:
+                    ration_owner.remove_item(ration)
+
+        report = [
+            f"Viagem de {days} dia(s): {meals_consumed} refeição(ões) consumida(s)."
+        ]
+        for member in members:
+            if member in deaths:
+                report.append(f"{member.name} morreu por exaustão.")
+            elif member in starved:
+                report.append(
+                    f"{member.name}: exaustão {member.exhaustion_level}/5."
+                )
+            if recovered.get(member):
+                levels = recovered[member]
+                level_word = "nível" if levels == 1 else "níveis"
+                report.append(
+                    f"{member.name} recuperou {levels} {level_word} de exaustão."
+                )
+        return " ".join(report)
+
     def purchase_item(self, item: Equipment, recipient: Character) -> bool:
         """Buy an item with shared gold, giving it to a party member."""
         if recipient not in self.members:
@@ -103,9 +168,9 @@ class Party:
         if not alive:
             return
             
-        share = amount // len(alive)
-        for member in alive:
-            member.gain_experience(share)
+        share, remainder = divmod(amount, len(alive))
+        for index, member in enumerate(alive):
+            member.gain_experience(share + (index < remainder))
             
     def rest(self):
         """Rest to restore HP (short rest)"""

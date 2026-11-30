@@ -23,6 +23,7 @@ from equipment import (
     dagger, greataxe, leather_armor, mace, quarterstaff,
 )
 from party import Party
+from quests import QuestJournal
 from savegame import SAVE_PATH
 from spell import SPELL_LIBRARY
 
@@ -69,22 +70,13 @@ class GameContext:
     # mutable game state
     party: Party = field(init=False)
     recruits: list = field(default_factory=list)
-    accepted_quests: set = field(default_factory=set)
+    quests: QuestJournal = field(default_factory=QuestJournal)
 
     # tavern intros / rumors
     theron_intro_seen: bool = False
     theron_rumors_heard: set = field(default_factory=set)
     aveline_intro_seen: bool = False
     aveline_rumors_heard: set = field(default_factory=set)
-
-    # quest flags
-    mere_quest_accepted: bool = False
-    mere_quest_completed: bool = False
-    palace_quest_accepted: bool = False
-    palace_quest_completed: bool = False
-    edrick_mission_accepted: bool = False
-    edrick_cellar_cleared: bool = False
-    mere_plaza_cleared: bool = False
 
     # player position on the county map — which county location they're at.
     # Used by CountyScreen for travel-time computation and to know which
@@ -132,6 +124,30 @@ class GameContext:
             recruit.portrait_id = f"{gender}_{name}"
             self.recruits.append((recruit, label))
 
+    def quest(self, quest_id):
+        return self.quests.definition(quest_id)
+
+    def accept_quest(self, quest_id):
+        return self.quests.accept(quest_id)
+
+    def complete_quest(self, quest_id, stage="completed", **data):
+        already_completed = self.quests.is_completed(quest_id)
+        progress = self.quests.complete(quest_id, stage, **data)
+        if not already_completed:
+            self.party.distribute_experience(
+                self.quest(quest_id).experience_reward
+            )
+        return progress
+
+    def quest_active(self, quest_id):
+        return self.quests.is_active(quest_id)
+
+    def quest_ready(self, quest_id):
+        return self.quests.is_ready(quest_id)
+
+    def quest_completed(self, quest_id):
+        return self.quests.is_completed(quest_id)
+
     # --- save / load -----------------------------------------------------
     # Valid save locations per savegame._state_data validation. Tags not in
     # this set (dialog tags like "theron"/"castle", modal tags like "board"/
@@ -166,14 +182,12 @@ class GameContext:
             hero=self.hero,
             party=self.party,
             recruits=self.recruits,
-            accepted_quests=self.accepted_quests,
+            quests=self.quests,
             location=self.snapshot_location(),
             theron_intro_seen=self.theron_intro_seen,
             aveline_intro_seen=self.aveline_intro_seen,
             theron_rumors_heard=set(self.theron_rumors_heard),
             aveline_rumors_heard=set(self.aveline_rumors_heard),
-            edrick_mission_accepted=self.edrick_mission_accepted,
-            edrick_cellar_cleared=self.edrick_cellar_cleared,
         )
 
     # Alias for new code; ``game_state`` above is the compatibility name.
@@ -185,13 +199,11 @@ class GameContext:
         self.hero = state.hero
         self.party = state.party
         self.recruits = state.recruits
-        self.accepted_quests = state.accepted_quests
+        self.quests = state.quests
         self.theron_intro_seen = state.theron_intro_seen
         self.theron_rumors_heard = set(state.theron_rumors_heard)
         self.aveline_intro_seen = state.aveline_intro_seen
         self.aveline_rumors_heard = set(state.aveline_rumors_heard)
-        self.edrick_mission_accepted = state.edrick_mission_accepted
-        self.edrick_cellar_cleared = state.edrick_cellar_cleared
 
     # Alias matching the old ``Tavern.apply_state`` name, in case PauseMenu
     # or other legacy code calls host.apply_state(state).

@@ -3,6 +3,7 @@ combat.py
 Sistema de combate tático por turnos em grid, seguindo as regras do SRD 5.2.1.
 """
 import math
+import heapq
 import random
 from collections import deque
 from pathlib import Path
@@ -11,6 +12,8 @@ import pygame
 
 import dice
 from character_creation import BUTTON, BUTTON_DISABLED, GOLD, TEXT
+from effects import Condition
+from equipment import Scroll
 from party import Party
 from tilemap import TileMap
 from spell import SPELL_LIBRARY
@@ -70,6 +73,7 @@ class Combat:
         self.state = "initiative"
         self.turn_index = 0
         self.hover_cell = None
+        self._spell_area_preview = set()
         self.result = None
         self._movement_animation = None
         self._animation_clock = pygame.time.Clock()
@@ -141,8 +145,7 @@ class Combat:
     def _roll_initiative(self):
         for c in self.combatants:
             if c.is_player:
-                dex_mod = c.entity.get_ability_modifier('dexterity')
-                c.initiative = dice.d20() + dex_mod
+                c.initiative = c.entity.roll_initiative()
             else:
                 c.initiative = c.entity.roll_initiative()
         
@@ -174,9 +177,9 @@ class Combat:
             experience_reward = 0  # Example experience reward, can be adjusted
             for m in self.combatants:
                 if not m.is_player:
-                    experience_reward += m.entity.experience_value  # Assuming each enemy has an experience_value attribute
+                    experience_reward += m.entity.experience_points  # Assuming each enemy has an experience_value attribute
             self.log.append(f"Experiência total ganha: {experience_reward}")
-            experience_reward=experience_reward/sum(1 for c in self.combatants if c.is_player)
+            experience_reward=experience_reward//sum(1 for c in self.combatants if c.is_player and c.entity.is_alive())
             for c in self.combatants:
                 if c.is_player:
                     c.entity.gain_experience(experience_reward)
@@ -197,6 +200,8 @@ class Combat:
         expired_effects = c.entity.advance_temporary_effects()
         for effect_name in expired_effects:
             self.log.append(f"{effect_name.replace('_', ' ').title()} expirou em {c.entity.name}.")
+        if hasattr(c.entity, "advance_ability_cooldowns"):
+            c.entity.advance_ability_cooldowns()
         c.has_moved = False
         c.has_acted = False
         c.has_reacted = False
@@ -260,6 +265,7 @@ class Combat:
         ]
         if unconscious_targets:
             target = unconscious_targets[0]
+            self._end_invisibility(monster.entity)
             target.entity._die()
             self.log.append(
                 f"{monster.entity.name} attacks unconscious {target.entity.name}. "
@@ -276,9 +282,33 @@ class Combat:
 
         target = min(targets, key=lambda t: abs(t.x - monster.x) + abs(t.y - monster.y))
         dist = abs(target.x - monster.x) + abs(target.y - monster.y)
-        
-        if dist <= 1:
-            _, _, _, msg = monster.entity.attack(target.entity)
+
+        ability = (
+            monster.entity.choose_ability(target.entity, dist * FEET_PER_TILE)
+            if hasattr(monster.entity, "choose_ability")
+            else None
+        )
+        if ability is not None:
+            used, ability_message = monster.entity.use_ability(
+                ability,
+                target.entity,
+                dist * FEET_PER_TILE,
+            )
+            self.log.append(ability_message)
+            if used and ability.action_type == "action":
+                pygame.time.wait(500)
+                self._next_turn()
+                return
+
+        available_attack = (
+            monster.entity.select_attack(dist * FEET_PER_TILE)
+            if hasattr(monster.entity, "select_attack")
+            else None
+        )
+        if available_attack is not None:
+            _, _, _, msg = monster.entity.attack_action(
+                target.entity, dist * FEET_PER_TILE)
+            self._end_invisibility(monster.entity)
             self.log.append(msg)
         else:
             paths = self._get_reachable_paths(monster)
@@ -299,8 +329,14 @@ class Combat:
         pygame.time.wait(500)
         self._next_turn()
 
+    def _occupant_at(self, x, y):
+        return next((
+            c for c in self.combatants
+            if c.x == x and c.y == y and c.entity.is_alive()
+        ), None)
+
     def _is_occupied(self, x, y):
-        return any(c.x == x and c.y == y and c.entity.is_alive() for c in self.combatants)
+        return self._occupant_at(x, y) is not None
 
     def _is_in_enemy_zoc(self, combatant, x, y):
         return any(
@@ -314,32 +350,47 @@ class Combat:
         start = (combatant.x, combatant.y)
         paths = {}
         shortest = {start: 0}
-        pending = deque([(start, [])])
+        pending = [(0, 0, start, [])]
+        sequence = 1
 
         while pending:
-            (x, y), path = pending.popleft()
-            if len(path) >= combatant.move_left:
+            cost, _, (x, y), path = heapq.heappop(pending)
+            if cost != shortest.get((x, y)):
                 continue
 
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 next_cell = (x + dx, y + dy)
                 nx, ny = next_cell
-                distance = len(path) + 1
-                if (distance >= shortest.get(next_cell, float("inf"))
-                        or not self.tilemap.in_bounds(nx, ny)
-                        or self.tilemap.is_blocked(nx, ny, "N")
-                        or self._is_occupied(nx, ny)):
+                if (
+                    not self.tilemap.in_bounds(nx, ny)
+                    or self.tilemap.is_blocked(nx, ny, "N")
+                ):
+                    continue
+                occupant = self._occupant_at(nx, ny)
+                if occupant and occupant.is_player != combatant.is_player:
+                    continue
+
+                movement_cost = 2 if occupant else 1
+                distance = cost + movement_cost
+                if (
+                    distance > combatant.move_left
+                    or distance >= shortest.get(next_cell, float("inf"))
+                ):
                     continue
 
                 next_path = path + [next_cell]
                 shortest[next_cell] = distance
-                paths[next_cell] = next_path
+                if occupant is None:
+                    paths[next_cell] = next_path
                 enters_zoc = (
                     not self._is_in_enemy_zoc(combatant, x, y)
                     and self._is_in_enemy_zoc(combatant, nx, ny)
                 )
                 if not enters_zoc:
-                    pending.append((next_cell, next_path))
+                    heapq.heappush(
+                        pending, (distance, sequence, next_cell, next_path)
+                    )
+                    sequence += 1
 
         return paths
 
@@ -356,8 +407,14 @@ class Combat:
     def _opportunity_attack(self, attacker, target):
         attacker.has_reacted = True
         if attacker.is_player:
+            weapon = attacker.entity.equipped_weapon
             hit, damage, roll = attacker.entity.attack_roll(
-                target.entity.get_armor_class())
+                target.entity.get_armor_class(),
+                disadvantage=(
+                    bool(weapon and weapon.ranged)
+                    or bool(target.entity.conditions & Condition.INVISIBLE)
+                ),
+            )
             if hit:
                 target.entity.take_damage(damage)
                 self.log.append(
@@ -368,9 +425,18 @@ class Combat:
                     f"{attacker.entity.name} erra o ataque de oportunidade "
                     f"contra {target.entity.name} ({roll}).")
         else:
-            _, _, _, message = attacker.entity.attack(target.entity)
+            monster_attack = attacker.entity.select_attack(FEET_PER_TILE)
+            if monster_attack and monster_attack.ranged:
+                _, _, _, message = attacker.entity.attack(
+                    target.entity,
+                    monster_attack,
+                    disadvantage=True,
+                )
+            else:
+                _, _, _, message = attacker.entity.attack(target.entity)
             self.log.append(f"{message} (ataque de oportunidade)")
 
+        self._end_invisibility(attacker.entity)
         if not target.entity.is_alive():
             self.log.append(f"{target.entity.name} caiu!")
 
@@ -395,6 +461,9 @@ class Combat:
     def _move_combatant(self, combatant, path):
         for x, y in path:
             current = (combatant.x, combatant.y)
+            movement_cost = (
+                2 if self._occupant_at(x, y) is not None else 1
+            )
             was_in_zoc = self._is_in_enemy_zoc(combatant, *current)
             for attacker in self._opportunity_attackers(combatant, x, y):
                 self._opportunity_attack(attacker, combatant)
@@ -404,7 +473,7 @@ class Combat:
 
             self._animate_step(combatant, (x, y))
             combatant.x, combatant.y = x, y
-            combatant.move_left -= 1
+            combatant.move_left -= movement_cost
             combatant.has_moved = True
 
             if (not was_in_zoc
@@ -445,11 +514,20 @@ class Combat:
             return None
 
         if self.spell_selection_active:
+            if event.type == pygame.MOUSEMOTION and self.selected_spell:
+                cell = self.get_grid_cell(event.pos)
+                self._spell_area_preview = (
+                    self.spell_area_cells(self.selected_spell, *cell)
+                    if cell and self.selected_spell.area_shape
+                    else set()
+                )
+                return None
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 # First check if spell button was clicked
                 for spell, button_rect in self.spell_buttons:
                     if button_rect.collidepoint(event.pos):
                         self.selected_spell = spell
+                        self._spell_area_preview.clear()
                         self.log.append(f"Escolha um alvo para {spell.name} (ou clique em ESC para cancelar).")
                         return None
                 
@@ -461,50 +539,19 @@ class Combat:
                         return None
                     
                     gx, gy = cell
-                    # Look for target at clicked cell
-                    found_target = False
-                    for c in self.combatants:
-                        if c.x == gx and c.y == gy:
-                            is_beneficial = self._is_beneficial_spell(self.selected_spell)
-                            is_same_team = c.is_player == self.current_combatant.is_player
-                            
-                            # Route spell based on type:
-                            # 1. Self-cast (range_ft == 0): Only caster
-                            # 2. Beneficial: Allies (living or unconscious, not dead)
-                            # 3. Offensive: Enemies (must be alive)
-                            
-                            if self.selected_spell.range_ft == 0:
-                                # Self-cast spell
-                                if c == self.current_combatant:
-                                    self._cast_spell_on_target(self.selected_spell, c)
-                                    found_target = True
-                                else:
-                                    self.log.append("Essa magia só pode ser lançada em você mesmo.")
-                            elif is_beneficial and is_same_team:
-                                # Beneficial spell on ally
-                                if c.entity.is_dead:
-                                    self.log.append(f"{c.entity.name} está morto e não pode ser curado.")
-                                else:
-                                    self._cast_spell_on_target(self.selected_spell, c)
-                                    found_target = True
-                            elif not is_beneficial and not is_same_team:
-                                # Offensive spell on enemy
-                                if not c.entity.is_alive():
-                                    self.log.append(f"{c.entity.name} já está caído.")
-                                else:
-                                    self._cast_spell_on_target(self.selected_spell, c)
-                                    found_target = True
-                            else:
-                                # Invalid target
-                                if is_same_team:
-                                    self.log.append("Você não pode atacar aliados com essa magia!")
-                                else:
-                                    self.log.append("Essa magia só funciona em aliados.")
-                            return None
-                    
-                    if not found_target:
-                        self.log.append("Nenhum alvo nessa célula.")
+                    if self.selected_spell.area_shape:
+                        error = self._cast_spell_in_area(
+                            self.selected_spell, gx, gy)
+                        if error:
+                            self.log.append(error)
                         return None
+                    target, error = self._resolve_spell_target(
+                        self.selected_spell, gx, gy)
+                    if target:
+                        self._cast_spell_on_target(self.selected_spell, target)
+                    else:
+                        self.log.append(error)
+                    return None
                 else:
                     # Clicked outside spell panel to cancel
                     if event.pos[0] > SPELL_PANEL_WIDTH:
@@ -514,6 +561,7 @@ class Combat:
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 if self.selected_spell:
                     self.selected_spell = None
+                    self._spell_area_preview.clear()
                     self.log.append("Seleção de alvo cancelada. Escolha outro spell ou pressione ESC para sair.")
                 else:
                     self._cancel_spell_selection()
@@ -589,8 +637,21 @@ class Combat:
         target = target_combatant
 
         advantage = target.entity.consume_effect_tag("advantage_on_next_attack")
+        weapon = player.entity.equipped_weapon
+        ranged_at_close_range = bool(
+            weapon
+            and weapon.ranged
+            and abs(target.x - player.x) + abs(target.y - player.y) == 1
+        )
         hit, dmg, attack_roll = player.entity.attack_roll(
-            target.entity.get_armor_class(), advantage=advantage)
+            target.entity.get_armor_class(),
+            advantage=advantage,
+            disadvantage=(
+                ranged_at_close_range
+                or bool(target.entity.conditions & Condition.INVISIBLE)
+            ),
+        )
+        self._end_invisibility(player.entity)
         
         if hit:
             target.entity.take_damage(dmg)
@@ -626,6 +687,33 @@ class Combat:
         for spell in player.known_spells:
             if spell.level == 0 and spell not in castable:
                 castable.append(spell)
+
+        # Scroll spells are available directly from the backpack. They do not
+        # require preparation or spell slots and become unusable if an enemy
+        # is adjacent to the caster.
+        adjacent_enemy = any(
+            combatant.is_player is False
+            and combatant.entity.is_alive()
+            and abs(combatant.x - self.current_combatant.x)
+            + abs(combatant.y - self.current_combatant.y) <= 1
+            for combatant in self.combatants
+        )
+        if not adjacent_enemy:
+            for item in player.inventory:
+                if isinstance(item, Scroll):
+                    for spell in item.spells:
+                        if not item.can_cast_spell(player, spell):
+                            continue
+                        library_spell = next(
+                            (
+                                known for known in SPELL_LIBRARY.values()
+                                if type(known) is type(spell)
+                                and known.name == spell.name
+                            ),
+                            spell,
+                        )
+                        if library_spell not in castable:
+                            castable.append(library_spell)
         
         return castable
 
@@ -653,6 +741,78 @@ class Combat:
             return True
         
         return False
+
+    def _is_valid_spell_target(self, spell, target_combatant):
+        is_same_team = (
+            target_combatant.is_player == self.current_combatant.is_player
+        )
+        if spell.range_ft == 0:
+            return target_combatant is self.current_combatant
+        if self._is_beneficial_spell(spell):
+            return (
+                is_same_team
+                and not getattr(target_combatant.entity, "is_dead", False)
+            )
+        return not is_same_team and target_combatant.entity.is_alive()
+
+    def _resolve_spell_target(self, spell, x, y):
+        candidates = [
+            c for c in self.combatants
+            if c.x == x and c.y == y
+        ]
+        for target in candidates:
+            if self._is_valid_spell_target(spell, target):
+                return target, None
+
+        if not candidates:
+            return None, "Nenhum alvo nessa célula."
+
+        if spell.range_ft == 0:
+            return None, "Essa magia só pode ser lançada em você mesmo."
+
+        if self._is_beneficial_spell(spell):
+            same_team = [
+                c for c in candidates
+                if c.is_player == self.current_combatant.is_player
+            ]
+            dead_ally = next(
+                (
+                    c for c in same_team
+                    if getattr(c.entity, "is_dead", False)
+                ),
+                None,
+            )
+            if dead_ally:
+                return (
+                    None,
+                    f"{dead_ally.entity.name} está morto e não pode ser curado.",
+                )
+            return None, "Essa magia só funciona em aliados."
+
+        enemies = [
+            c for c in candidates
+            if c.is_player != self.current_combatant.is_player
+        ]
+        if enemies:
+            return None, f"{enemies[0].entity.name} já está caído."
+        return None, "Você não pode atacar aliados com essa magia!"
+
+    def _has_adjacent_enemy(self):
+        caster = self.current_combatant
+        return any(
+            combatant.is_player is False
+            and combatant.entity.is_alive()
+            and abs(combatant.x - caster.x)
+            + abs(combatant.y - caster.y) <= 1
+            for combatant in self.combatants
+        )
+
+    def _find_scroll_for_spell(self, spell):
+        caster = self.current_combatant.entity
+        for item in caster.inventory:
+            if isinstance(item, Scroll) and item.can_cast_spell(caster, spell):
+                return item
+        return None
 
     def _start_spell_selection(self):
         """Enter spell selection mode"""
@@ -690,9 +850,32 @@ class Combat:
         """
         player = self.current_combatant.entity
         target = target_combatant.entity
+        scroll = self._find_scroll_for_spell(spell)
+        if scroll is not None and self._has_adjacent_enemy():
+            self.log.append("Você não pode usar um pergaminho com inimigos adjacentes.")
+            return
+
+        if not self._is_valid_spell_target(spell, target_combatant):
+            if spell.range_ft == 0:
+                self.log.append("Essa magia só pode ser lançada em você mesmo.")
+            elif self._is_beneficial_spell(spell):
+                if getattr(target, "is_dead", False):
+                    self.log.append(
+                        f"{target.name} está morto e não pode ser curado."
+                    )
+                else:
+                    self.log.append("Essa magia só funciona em aliados.")
+            elif target_combatant.is_player == self.current_combatant.is_player:
+                self.log.append("Você não pode atacar aliados com essa magia!")
+            else:
+                self.log.append(f"{target.name} já está caído.")
+            return
         
+        # Scrolls bypass known/prepared spell and spell-slot restrictions.
+        if scroll is not None:
+            pass
         # For cantrips (level 0), check if learned (don't need preparation)
-        if spell.level == 0:
+        elif spell.level == 0:
             if spell not in player.known_spells:
                 self.log.append("Você não conhece essa magia!")
                 return
@@ -715,20 +898,153 @@ class Combat:
             self.log.append(f"Alvo fora do alcance da magia ({distance} tiles > {spell_range_tiles} tiles).")
             return
         
-        success, result_msg = player.cast_spell(spell, target)
+        if scroll is not None:
+            try:
+                result_msg = scroll.use(player, target, spell)
+            except (TypeError, ValueError) as exc:
+                self.log.append(f"Falha ao usar {scroll.name}: {exc}")
+                return
+            success = True
+            player.remove_item(scroll)
+        else:
+            success, result_msg = player.cast_spell(spell, target)
         if success:
+            self._end_invisibility(player)
             self.log.append(f"{player.name} lança {spell.name}: {result_msg}")
             self.current_combatant.has_acted = True
             self.spell_selection_active = False
             self.selected_spell = None
+            self._spell_area_preview.clear()
         else:
             self.log.append(f"Falha ao lançar {spell.name}: {result_msg}")
+
+    def spell_area_cells(self, spell, target_x, target_y):
+        """Return grid cells affected by a cone or sphere area spell."""
+        caster = self.current_combatant
+        radius_tiles = spell.area_size_ft // FEET_PER_TILE
+
+        if spell.area_shape == "sphere":
+            return {
+                (x, y)
+                for y in range(
+                    max(0, target_y - radius_tiles),
+                    min(self.tilemap.rows, target_y + radius_tiles + 1),
+                )
+                for x in range(
+                    max(0, target_x - radius_tiles),
+                    min(self.tilemap.cols, target_x + radius_tiles + 1),
+                )
+                if (x - target_x) ** 2 + (y - target_y) ** 2
+                <= radius_tiles ** 2
+            }
+
+        dx = target_x - caster.x
+        dy = target_y - caster.y
+        if dx == 0 and dy == 0:
+            return set()
+        if abs(dx) >= abs(dy):
+            forward_x, forward_y = 1 if dx > 0 else -1, 0
+        else:
+            forward_x, forward_y = 0, 1 if dy > 0 else -1
+
+        if spell.area_shape == "line":
+            return {
+                (
+                    caster.x + forward_x * distance,
+                    caster.y + forward_y * distance,
+                )
+                for distance in range(1, radius_tiles + 1)
+                if self.tilemap.in_bounds(
+                    caster.x + forward_x * distance,
+                    caster.y + forward_y * distance,
+                )
+            }
+
+        cells = set()
+        for distance in range(1, radius_tiles + 1):
+            for lateral in range(-distance, distance + 1):
+                if forward_x:
+                    x = caster.x + forward_x * distance
+                    y = caster.y + lateral
+                else:
+                    x = caster.x + lateral
+                    y = caster.y + forward_y * distance
+                if self.tilemap.in_bounds(x, y):
+                    cells.add((x, y))
+        return cells
+
+    def _cast_spell_in_area(self, spell, target_x, target_y):
+        """Validate and cast an area spell centered on or aimed at a cell."""
+        player = self.current_combatant.entity
+        caster = self.current_combatant
+        target_distance_tiles = abs(target_x - caster.x) + abs(target_y - caster.y)
+        range_tiles = spell.range_ft // FEET_PER_TILE
+        if (
+            spell.area_shape != "cone"
+            and spell.area_shape != "line"
+            and spell.range_ft > 0
+            and target_distance_tiles > range_tiles
+        ):
+            return (
+                f"Alvo fora do alcance da magia "
+                f"({target_distance_tiles * FEET_PER_TILE} ft > "
+                f"{spell.range_ft} ft)."
+            )
+
+        cells = self.spell_area_cells(spell, target_x, target_y)
+        if not cells:
+            return "Escolha uma direção válida para o cone."
+        if not self._can_cast_selected_spell(spell):
+            return None
+
+        targets = [
+            combatant.entity
+            for combatant in self.combatants
+            if combatant.entity.is_alive()
+            and (combatant.x, combatant.y) in cells
+        ]
+        success, result_msg = player.cast_spell(spell, targets)
+        if success:
+            self._end_invisibility(player)
+            self.log.append(f"{player.name} lança {spell.name}: {result_msg}")
+            self.current_combatant.has_acted = True
+            self.spell_selection_active = False
+            self.selected_spell = None
+            self._spell_area_preview.clear()
+        else:
+            self.log.append(f"Falha ao lançar {spell.name}: {result_msg}")
+        return None
+
+    def _can_cast_selected_spell(self, spell):
+        player = self.current_combatant.entity
+        if spell.level == 0:
+            if spell not in player.known_spells:
+                self.log.append("Você não conhece essa magia!")
+                return False
+        elif not player.can_cast_spell(spell):
+            self.log.append("Não é possível lançar essa magia!")
+            return False
+        return True
 
     def _cancel_spell_selection(self):
         """Cancel spell selection mode"""
         self.spell_selection_active = False
         self.selected_spell = None
         self.spell_buttons = []
+        self._spell_area_preview.clear()
+
+    @staticmethod
+    def _end_invisibility(entity):
+        if not entity.conditions & Condition.INVISIBLE:
+            return
+        for name, effect in tuple(entity.active_effects.items()):
+            if not effect["added_conditions"] & Condition.INVISIBLE:
+                continue
+            effect["added_conditions"] &= ~Condition.INVISIBLE
+            if (not effect["added_conditions"] and not effect["modifiers"]
+                    and not effect["tags"] and not effect["temporary_hp_granted"]):
+                entity.remove_temporary_effect(name)
+        entity.remove_condition(Condition.INVISIBLE)
 
     def _draw_zones_of_control(self):
         zone_surface = pygame.Surface(
@@ -780,6 +1096,20 @@ class Combat:
 
         self._draw_zones_of_control()
 
+        if self._spell_area_preview:
+            area = pygame.Surface(
+                (self.tile_size, self.tile_size), pygame.SRCALPHA)
+            area.fill((255, 90, 30, 70))
+            for x, y in self._spell_area_preview:
+                rect = pygame.Rect(
+                    self.offset_x + x * self.tile_size,
+                    self.offset_y + y * self.tile_size,
+                    self.tile_size,
+                    self.tile_size,
+                )
+                self.window.blit(area, rect)
+                pygame.draw.rect(self.window, (255, 110, 50), rect, 1)
+
         # Hover
         if self.hover_cell and self.state == "player_turn":
             hx, hy = self.hover_cell
@@ -788,6 +1118,8 @@ class Combat:
 
         # Desenha combatentes
         for c in self.combatants:
+            if c.entity.conditions & Condition.INVISIBLE:
+                continue
             if c.is_player:
                 if c.entity.is_dead:
                     # Desenha o ícone do herói morto no tile onde ele morreu

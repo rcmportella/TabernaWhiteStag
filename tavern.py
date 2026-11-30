@@ -32,18 +32,13 @@ from character_creation import (
 from dialog import Dialog, Choice, rumor_choice, DialogNode
 from equipment import RationPack, Ring, Armor, Shield, Weapon
 from guluvia import register_dialog
+from quests import QuestStatus
 from screens import Screen, Transition, NONE
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png"
 NPC_PORTRAITS = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
 DIALOGUE_PORTRAIT = pygame.Rect(145, 210, 165, 165)
-
-QUESTS = (
-    "Procure Edrick Compra-Tudo no mercado. Ele está procurando ajuda e paga bem por isso.",
-    "A Baronesa D'Hmiss precisa de ajuda com um problema em suas terras.",
-    "Marten Cinta-Dourada paga bem por itens mágicos. Se você tiver algum, procure-o no mercado.",
-)
 
 THERON_INTRO = (
     "Seja bem vindo a Estalagem do Cervo Branco onde toda grande aventura tem início. E bem-vindo ao Baronato de Guluvia, terra das ruínas do famoso Castelo da Princesa Argenta."
@@ -79,6 +74,7 @@ AVELINE_RUMORS = (
     "Você já deve saber que muito tempo atrás havia aqui por perto um antigo castelo cuja dona era a Lady Argenta. Ela era muito bondosa e generosa com os aldeões. De repente, o castelo foi abandonado e ninguém sabe ao certo o que aconteceu.",
     "Alguns viajantes dizem que Lady Argenta ainda pode estar viva e que o castelo esconde muitos segredos.",
     "Dizem também que um tesouro pode estar escondido nas ruínas do castelo, mas poucos tiveram coragem de procurar.",
+    "Ouviram uns barulhos estranhos vindos da casa do velho Grick, mas ninguém se atreveu a investigar. Ela fica na praça da estátua central. Atrás do mercado.",
 )
 
 # Layout constants — unchanged from the original tavern.py.
@@ -90,7 +86,9 @@ PANEL = pygame.Rect(330, 170, 876, 660)
 CLOSE_BUTTON = pygame.Rect(1115, 190, 65, 45)
 QUEST_TAB = pygame.Rect(355, 245, 220, 48)
 RECRUIT_TAB = pygame.Rect(590, 245, 220, 48)
+COMPLETED_TAB = pygame.Rect(900, 245, 255, 48)
 ROW_HEIGHT = 70
+BOARD_VISIBLE_ROWS = 6
 DETAILS_BACK = pygame.Rect(100, 915, 200, 52)
 DETAILS_RECRUIT = pygame.Rect(1236, 915, 200, 52)
 DETAILS_LIST = pygame.Rect(100, 570, 1336, 280)
@@ -99,9 +97,11 @@ PARTY_PREVIOUS = pygame.Rect(610, 915, 60, 52)
 PARTY_NEXT = pygame.Rect(866, 915, 60, 52)
 PARTY_EQUIPMENT = pygame.Rect(1236, 915, 200, 52)
 PARTY_SPELLS = pygame.Rect(1000, 915, 200, 52)
+LEVEL_UP_BUTTON = pygame.Rect(100, 450, 300, 52)
 BACKPACK_LIST = pygame.Rect(780, 200, 656, 650)
 PARTY_ACTION = pygame.Rect(100, 650, 200, 48)
 RING_RIGHT_BUTTON = pygame.Rect(320, 650, 200, 48)
+PARTY_TRANSFER = pygame.Rect(540, 650, 200, 48)
 TARGET_PREVIOUS = pygame.Rect(100, 730, 50, 45)
 TARGET_NEXT = pygame.Rect(480, 730, 50, 45)
 TARGET_CONFIRM = pygame.Rect(540, 730, 180, 45)
@@ -132,8 +132,9 @@ def _text(window, text, pos, font=None, color=TEXT, center=False):
     window.blit(surface, rect)
 
 
-def _button(window, rect, label, selected=False, font=None):
-    pygame.draw.rect(window, (130, 90, 40) if selected else BUTTON,
+def _button(window, rect, label, selected=False, font=None, enabled=True):
+    color = (130, 90, 40) if selected else BUTTON
+    pygame.draw.rect(window, color if enabled else BUTTON_DISABLED,
                      rect, border_radius=6)
     pygame.draw.rect(window, GOLD, rect, 2, border_radius=6)
     _text(window, label, rect.center, font, center=True)
@@ -384,6 +385,8 @@ class BoardScreen(Screen):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.tab = "quests"
+        self.scroll = 0
+        self.show_completed = True
         self.font = pygame.font.Font(None, 30)
         self.small_font = pygame.font.Font(None, 25)
         self.title_font = pygame.font.Font(None, 48)
@@ -391,6 +394,22 @@ class BoardScreen(Screen):
     @staticmethod
     def row_rect(index):
         return pygame.Rect(355, 330 + index * ROW_HEIGHT, 826, 62)
+
+    def visible_quests(self):
+        return self.ctx.quests.board_quests(
+            include_completed=self.show_completed
+        )
+
+    def visible_entries(self):
+        if self.tab == "quests":
+            return self.visible_quests()
+        return self.ctx.recruits
+
+    def max_scroll(self):
+        return max(0, len(self.visible_entries()) - BOARD_VISIBLE_ROWS)
+
+    def clamp_scroll(self):
+        self.scroll = max(0, min(self.max_scroll(), self.scroll))
 
     def draw(self, window: pygame.Surface) -> None:
         # Keep the tavern room visible behind the board panel.
@@ -402,20 +421,42 @@ class BoardScreen(Screen):
         _button(window, QUEST_TAB, "Missões", self.tab == "quests", self.font)
         _button(window, RECRUIT_TAB, "Recrutas", self.tab == "recruits", self.font)
         if self.tab == "quests":
+            _button(
+                window,
+                COMPLETED_TAB,
+                "Mostrar concluídas" if not self.show_completed
+                else "Ocultar concluídas",
+                font=self.small_font,
+            )
             _text(window, "Clique para aceitar uma missão.", (355, 305), self.small_font)
-            for index, quest in enumerate(QUESTS):
+            for index, quest in enumerate(
+                self.visible_quests()[
+                    self.scroll:self.scroll + BOARD_VISIBLE_ROWS
+                ]
+            ):
                 rect = self.row_rect(index)
-                accepted = quest in self.ctx.accepted_quests
-                pygame.draw.rect(window, BUTTON_DISABLED if accepted else BUTTON, rect)
-                _text(window, quest, (rect.x + 15, rect.y + 19), self.font)
-                _text(window, "Aceita" if accepted else "Aceitar",
+                status = self.ctx.quests.status(quest.id)
+                disabled = status is not QuestStatus.AVAILABLE
+                pygame.draw.rect(window, BUTTON_DISABLED if disabled else BUTTON, rect)
+                _text(window, quest.description, (rect.x + 15, rect.y + 8), self.small_font)
+                label = {
+                    QuestStatus.AVAILABLE: "Aceitar",
+                    QuestStatus.ACTIVE: "Em andamento",
+                    QuestStatus.READY: "Concluir",
+                    QuestStatus.COMPLETED: "Concluída",
+                }[status]
+                _text(window, label,
                       (rect.right - 100, rect.y + 20), self.small_font, GOLD)
         else:
             _text(window,
                   f"Recrutas: {len(self.ctx.party) - 1}/{self.ctx.party.recruitment_limit}  |  "
                   f"Carisma máximo: {self.ctx.hero.charisma}",
                   (355, 305), self.small_font)
-            for index, (recruit, label) in enumerate(self.ctx.recruits):
+            for index, (recruit, label) in enumerate(
+                self.ctx.recruits[
+                    self.scroll:self.scroll + BOARD_VISIBLE_ROWS
+                ]
+            ):
                 rect = self.row_rect(index)
                 pygame.draw.rect(window, BUTTON, rect)
                 _text(window,
@@ -424,11 +465,39 @@ class BoardScreen(Screen):
                       (rect.x + 15, rect.y + 19), self.font)
                 _text(window, "Examinar",
                       (rect.right - 160, rect.y + 20), self.small_font, GOLD)
+        self.clamp_scroll()
+        if self.max_scroll() > 0:
+            _text(
+                window,
+                f"{self.scroll + 1}-{min(self.scroll + BOARD_VISIBLE_ROWS, len(self.visible_entries()))}"
+                f"/{len(self.visible_entries())}",
+                (990, 800),
+                self.small_font,
+                GOLD,
+            )
         _text(window, "X para fechar", (355, 785), self.small_font)
 
     def handle_event(self, event: pygame.event.Event) -> Transition:
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             return Transition.pop()
+        if event.type == pygame.MOUSEWHEEL:
+            if self.tab == "quests" or self.tab == "recruits":
+                self.scroll -= event.y
+                self.clamp_scroll()
+            return NONE
+        if event.type == pygame.KEYDOWN and event.key in (
+            pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP, pygame.K_PAGEDOWN,
+        ):
+            if event.key == pygame.K_UP:
+                self.scroll -= 1
+            elif event.key == pygame.K_DOWN:
+                self.scroll += 1
+            elif event.key == pygame.K_PAGEUP:
+                self.scroll -= BOARD_VISIBLE_ROWS
+            else:
+                self.scroll += BOARD_VISIBLE_ROWS
+            self.clamp_scroll()
+            return NONE
         if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
             return NONE
         pos = event.pos
@@ -436,17 +505,32 @@ class BoardScreen(Screen):
             return Transition.pop()
         if QUEST_TAB.collidepoint(pos):
             self.tab = "quests"
+            self.scroll = 0
             return NONE
         if RECRUIT_TAB.collidepoint(pos):
             self.tab = "recruits"
+            self.scroll = 0
+            return NONE
+        if self.tab == "quests" and COMPLETED_TAB.collidepoint(pos):
+            self.show_completed = not self.show_completed
+            self.clamp_scroll()
             return NONE
         if self.tab == "quests":
-            for index, quest in enumerate(QUESTS):
+            for index, quest in enumerate(
+                self.visible_quests()[
+                    self.scroll:self.scroll + BOARD_VISIBLE_ROWS
+                ]
+            ):
                 if self.row_rect(index).collidepoint(pos):
-                    self.ctx.accepted_quests.add(quest)
+                    if self.ctx.quests.is_available(quest.id):
+                        self.ctx.quests.accept(quest.id)
                     break
         else:
-            for index, entry in enumerate(self.ctx.recruits):
+            for index, entry in enumerate(
+                self.ctx.recruits[
+                    self.scroll:self.scroll + BOARD_VISIBLE_ROWS
+                ]
+            ):
                 if self.row_rect(index).collidepoint(pos):
                     # Push the recruit details screen on top of the board.
                     return Transition.push(RecruitDetailsScreen(self.ctx, entry))
@@ -536,6 +620,8 @@ class RecruitDetailsScreen(Screen):
         )
         for index, stat in enumerate(stats):
             _text(window, stat, (900, 270 + index * 34), self.small_font)
+        if self.message:
+            _text(window, self.message, (100, 515), self.small_font, GOLD)
 
     def draw(self, window: pygame.Surface) -> None:
         self.draw_details_background(window)
@@ -597,6 +683,7 @@ class PartyViewScreen(Screen):
         self.scroll = 0
         self.selected_item = None
         self.target_index: Optional[int] = None
+        self.target_action: Optional[str] = None
         self.message = ""
         self.spell_selection = []
         self.font = pygame.font.Font(None, 30)
@@ -668,6 +755,7 @@ class PartyViewScreen(Screen):
     def clear_selection(self):
         self.selected_item = None
         self.target_index = None
+        self.target_action = None
         self.message = ""
 
     def apply_item(self, slot=None):
@@ -676,7 +764,14 @@ class PartyViewScreen(Screen):
         try:
             if self.target_index is not None:
                 target = self.ctx.party.members[self.target_index]
-                message = character.use_inventory_item(item, target)
+                if self.target_action == "transfer":
+                    if target is character:
+                        raise ValueError("Escolha outro personagem do grupo")
+                    target.add_item(item)
+                    character.remove_item(item)
+                    message = f"{item} transferido para {target.name}."
+                else:
+                    message = character.use_inventory_item(item, target)
             else:
                 prev_weapon, prev_shield = character.equipped_weapon, character.equipped_shield
                 character.equip(item, slot)
@@ -686,7 +781,12 @@ class PartyViewScreen(Screen):
                 elif prev_weapon is not None and character.equipped_weapon is None:
                     message += " Arma desequipada."
         except (TypeError, ValueError) as exc:
-            self.message = f"Não foi possível usar o item: {exc}"
+            action = {
+                "transfer": "transferir o item",
+                "use": "usar o item",
+                None: "equipar o item",
+            }[self.target_action]
+            self.message = f"Não foi possível {action}: {exc}"
             return
         self.clear_selection()
         self.message = message
@@ -722,6 +822,7 @@ class PartyViewScreen(Screen):
         _text(window, "Combate e recursos", (900, 230), self.font, GOLD)
         stats = (
             f"Pontos de vida: {character.current_hp}/{character.max_hp}",
+            f"Exaustão: {character.exhaustion_level}/5",
             f"Classe de armadura: {character.get_armor_class()}",
             f"Bônus base de ataque: {character.base_attack_bonus:+d}",
             f"Fortitude: {character.fortitude_save:+d}",
@@ -744,20 +845,26 @@ class PartyViewScreen(Screen):
             _text(window, line, (100, 575 + index * 25), self.small_font, GOLD)
         if self.target_index is not None:
             target = self.ctx.party.members[self.target_index]
-            _text(window, f"Alvo: {target.name}", (315, 752), self.small_font, GOLD, True)
+            label = "Destinatário" if self.target_action == "transfer" else "Alvo"
+            _text(window, f"{label}: {target.name}", (315, 752), self.small_font, GOLD, True)
             _button(window, TARGET_PREVIOUS, "<")
             _button(window, TARGET_NEXT, ">")
-            _button(window, TARGET_CONFIRM, "Confirmar")
+            confirm_label = "Transferir" if self.target_action == "transfer" else "Confirmar"
+            _button(window, TARGET_CONFIRM, confirm_label)
             _button(window, TARGET_CANCEL, "Cancelar")
         elif isinstance(item, Ring):
             _button(window, PARTY_ACTION, "Anel esquerdo")
             _button(window, RING_RIGHT_BUTTON, "Anel direito")
+            _button(window, PARTY_TRANSFER, "Transferir")
         elif isinstance(item, (Weapon, Armor, Shield)):
             _button(window, PARTY_ACTION, "Equipar")
+            _button(window, PARTY_TRANSFER, "Transferir")
         elif getattr(item, "consumable", False) and callable(getattr(item, "use", None)):
             _button(window, PARTY_ACTION, "Usar")
+            _button(window, PARTY_TRANSFER, "Transferir")
         else:
             _text(window, "Este item não pode ser equipado ou usado.", (100, 650), self.small_font)
+            _button(window, PARTY_TRANSFER, "Transferir")
 
     def draw(self, window: pygame.Surface) -> None:
         character = self.character
@@ -809,6 +916,10 @@ class PartyViewScreen(Screen):
         _button(window, DETAILS_BACK, "Sair" if self.mode == "character" else "Voltar")
         if self.mode == "character":
             _button(window, PARTY_EQUIPMENT, "Equipamentos")
+            _button(
+                window, LEVEL_UP_BUTTON, "Aumentar nível",
+                enabled=character.can_level_up,
+            )
             if character.prepared_spell_limit:
                 _button(window, PARTY_SPELLS, "Magias")
         elif self.mode == "spells":
@@ -849,6 +960,11 @@ class PartyViewScreen(Screen):
             self.mode = "equipment"
             self.scroll = 0
             self.clear_selection()
+            return NONE
+        if self.mode == "character" and LEVEL_UP_BUTTON.collidepoint(pos):
+            if self.character.can_level_up:
+                self.character.level_up()
+                self.message = f"Nível aumentado para {self.character.level}."
             return NONE
         if (self.mode == "character" and PARTY_SPELLS.collidepoint(pos)
                 and self.character.prepared_spell_limit):
@@ -906,12 +1022,25 @@ class PartyViewScreen(Screen):
         if self.target_index is not None:
             if TARGET_PREVIOUS.collidepoint(pos) or TARGET_NEXT.collidepoint(pos):
                 step = -1 if TARGET_PREVIOUS.collidepoint(pos) else 1
-                self.target_index = (self.target_index + step) % len(self.ctx.party)
+                if self.target_action == "transfer":
+                    recipients = [
+                        index for index in range(len(self.ctx.party))
+                        if index != self.member_index
+                    ]
+                    current = recipients.index(self.target_index)
+                    self.target_index = recipients[
+                        (current + step) % len(recipients)
+                    ]
+                else:
+                    self.target_index = (self.target_index + step) % len(self.ctx.party)
             elif TARGET_CANCEL.collidepoint(pos):
                 self.target_index = None
+                self.target_action = None
             elif TARGET_CONFIRM.collidepoint(pos):
                 self.apply_item()
-        elif isinstance(item, Ring):
+        elif isinstance(item, Ring) and (
+                PARTY_ACTION.collidepoint(pos)
+                or RING_RIGHT_BUTTON.collidepoint(pos)):
             if PARTY_ACTION.collidepoint(pos):
                 self.apply_item("ring_left")
             elif RING_RIGHT_BUTTON.collidepoint(pos):
@@ -920,9 +1049,20 @@ class PartyViewScreen(Screen):
             self.apply_item()
         elif (getattr(item, "consumable", False) and callable(getattr(item, "use", None))
               and PARTY_ACTION.collidepoint(pos)):
+            self.target_action = "use"
             self.target_index = self.member_index
             if len(self.ctx.party) == 1:
                 self.apply_item()
+        elif PARTY_TRANSFER.collidepoint(pos):
+            recipients = [
+                index for index in range(len(self.ctx.party))
+                if index != self.member_index
+            ]
+            if not recipients:
+                self.message = "Não há outro personagem no grupo para receber o item."
+                return
+            self.target_action = "transfer"
+            self.target_index = recipients[0]
 
 
 # ---------------------------------------------------------------------------

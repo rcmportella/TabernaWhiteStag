@@ -56,6 +56,7 @@ CHOICE_HEIGHT = 38
 CHOICE_GAP = 8
 CHOICE_TOP = 844
 CHOICE_WIDTH = 580
+MAX_VISIBLE_CHOICES = 4
 TEXT_WRAP_WIDTH = 55
 CONTINUE_RECT = pygame.Rect(668, 964, 200, 38)
 SPEAKER_POS = (468, 569)
@@ -76,6 +77,7 @@ class Dialog:
         self.on_close = on_close
         self.host = host
         self._choice_rects: list[tuple[pygame.Rect, Choice]] = []
+        self.choice_scroll = 0
         self._next_rect: pygame.Rect | None = None
         self._close_rect = CLOSE_BUTTON
         # Smaller fonts than before (were 30 / 25 / 48).
@@ -100,6 +102,7 @@ class Dialog:
         self.current = node
         self.portrait = node.portrait or self.default_portrait
         self._choice_rects.clear()
+        self.choice_scroll = 0
         self._next_rect = None
         if node.on_enter:
             node.on_enter(self)
@@ -116,8 +119,18 @@ class Dialog:
 
     def _layout_choices(self):
         self._choice_rects.clear()
+        self.choice_scroll = max(
+            0,
+            min(
+                self.choice_scroll,
+                max(0, len(self.current.choices) - MAX_VISIBLE_CHOICES),
+            ),
+        )
         y = CHOICE_TOP
-        for choice in self.current.choices:
+        visible_choices = self.current.choices[
+            self.choice_scroll:self.choice_scroll + MAX_VISIBLE_CHOICES
+        ]
+        for choice in visible_choices:
             rect = pygame.Rect(TEXT_LEFT, y, CHOICE_WIDTH, CHOICE_HEIGHT)
             self._choice_rects.append((rect, choice))
             y += CHOICE_HEIGHT + CHOICE_GAP
@@ -131,6 +144,29 @@ class Dialog:
         """
         if not self.open or self.current is None:
             return None
+
+        max_scroll = max(
+            0, len(self.current.choices) - MAX_VISIBLE_CHOICES
+        )
+        if event.type == pygame.MOUSEWHEEL and max_scroll:
+            self.choice_scroll = max(
+                0, min(max_scroll, self.choice_scroll - event.y)
+            )
+            return None
+        if event.type == pygame.KEYDOWN and max_scroll:
+            if event.key == pygame.K_UP:
+                self.choice_scroll = max(0, self.choice_scroll - 1)
+                return None
+            if event.key == pygame.K_DOWN:
+                self.choice_scroll = min(max_scroll, self.choice_scroll + 1)
+                return None
+            if event.key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN):
+                direction = -1 if event.key == pygame.K_PAGEUP else 1
+                self.choice_scroll = max(
+                    0,
+                    min(max_scroll, self.choice_scroll + direction * MAX_VISIBLE_CHOICES),
+                )
+                return None
 
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             self.close()
@@ -216,6 +252,19 @@ class Dialog:
                 if choice.hint:
                     self._text(window, choice.hint, (rect.right - 12, rect.centery),
                                self.small_font, GOLD, midright=True)
+            if len(self.current.choices) > MAX_VISIBLE_CHOICES:
+                end = min(
+                    self.choice_scroll + MAX_VISIBLE_CHOICES,
+                    len(self.current.choices),
+                )
+                self._text(
+                    window,
+                    f"{self.choice_scroll + 1}-{end}/{len(self.current.choices)} "
+                    "| role ou use ↑ ↓",
+                    (TEXT_LEFT, 820),
+                    self.small_font,
+                    GOLD,
+                )
 
     # tiny blit helpers with alignment options
     def _text(self, window, text, pos, font, color=TEXT, center=False,

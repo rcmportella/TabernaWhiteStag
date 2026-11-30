@@ -13,6 +13,7 @@ import dice
 if TYPE_CHECKING:
     from character import Character
     from monster import Monster
+    from spell import Spell
 
 ITEMS_DIR = Path(__file__).resolve().parent / "Resources" / "Items"
 
@@ -140,8 +141,14 @@ class RationPack(Equipment):
     def use(self, target: "Character") -> str:
         if self.quantity <= 0:
             raise ValueError("Não há rações neste pacote")
+        if target.is_dead:
+            raise ValueError(f"{target.name} não pode fazer uma refeição")
         self.quantity -= 1
-        return f"{target.name} usou uma ração. Restantes: {self.quantity}."
+        recovered = target.recover_exhaustion()
+        result = f"{target.name} usou uma ração. Restantes: {self.quantity}."
+        if recovered:
+            result += f" Recuperou {recovered} nível de exaustão."
+        return result
 
 
 class Potion(Equipment):
@@ -242,6 +249,135 @@ class HolyWater(Equipment):
         self.used = True
         return result
 
+
+class Scroll(Equipment):
+    """A consumable equipment item that contains one or more spells."""
+
+    consumable = True
+    image_name = "Scroll.png"
+
+    def __init__(
+        self,
+        name: str,
+        cost: float,
+        weight: float,
+        spells: tuple | list,
+    ):
+        super().__init__(name, cost, weight)
+        if isinstance(spells, tuple):
+            spell_list = list(spells)
+        elif isinstance(spells, list):
+            spell_list = spells.copy()
+        else:
+            raise TypeError("Scroll spells must be a tuple or list")
+        if not spell_list:
+            raise ValueError("A scroll must contain at least one spell")
+        from spell import Spell
+
+        if not all(isinstance(spell, Spell) for spell in spell_list):
+            raise TypeError("Every scroll entry must be a Spell")
+        self.spells = tuple(spell_list)
+        self.used = False
+        self.image_name = "Scroll.png"
+
+    def can_cast_spell(self, caster: "Character", spell: "Spell") -> bool:
+        """Check whether the contained spell is on the caster's class list."""
+        from spell import SPELL_LIBRARY, SPELL_LISTS
+
+        if self.used or caster.char_class not in (
+                "Wizard", "Sorcerer", "Cleric", "Paladin"):
+            return False
+        if not any(
+                type(contained) is type(spell) and contained.name == spell.name
+                for contained in self.spells):
+            return False
+        return any(
+            type(known) is type(spell) and known.name == spell.name
+            and key in SPELL_LISTS[caster.char_class]
+            for key, known in SPELL_LIBRARY.items()
+        )
+
+    def use(
+        self,
+        caster: "Character",
+        target=None,
+        spell=None,
+    ) -> str:
+        from character import Character
+
+        if self.used:
+            raise ValueError(f"{self.name} has already been used")
+        if not isinstance(caster, Character):
+            raise TypeError("A scroll requires a character caster")
+
+        selected = spell
+        if selected is None:
+            selected = self.spells[0]
+        requested_name = getattr(selected, "name", str(selected))
+        selected = next(
+            (
+                contained for contained in self.spells
+                if contained is selected
+                or (
+                    type(contained) is type(selected)
+                    and contained.name == selected.name
+                )
+            ),
+            None,
+        )
+        if selected is None:
+            raise ValueError(f"{requested_name} is not contained in {self.name}")
+        if not self.can_cast_spell(caster, selected):
+            raise ValueError(
+                f"{caster.char_class} cannot use {self.name} to cast {selected.name}"
+            )
+        if selected.range_ft == 0:
+            target = caster
+        elif target is None:
+            target = caster
+
+        if selected.name == "Magic Missile" and target is caster:
+            raise ValueError("Magic Missile requires an enemy target")
+
+        if hasattr(selected, "cast"):
+            result = selected.cast(caster, target)
+        else:
+            raise TypeError("Scroll spell must implement cast")
+
+        self.used = True
+        return result
+
+
+class ScrollOfMagicMissile(Scroll):
+    """A scroll containing the Magic Missile spell."""
+
+    image_name = "ScrollofMagicMissile.png"
+
+    def __init__(self):
+        from spell import MagicMissile
+
+        super().__init__(
+            "Scroll of Magic Missile",
+            50,
+            0,
+            [MagicMissile()],
+        )
+
+class ScrollOfBurningHands(Scroll):
+    """A scroll containing the Burning Hands spell."""
+
+    image_name = "ScrollofBurningHands.png"
+
+    def __init__(self):
+        from spell import BurningHands
+
+        super().__init__(
+            "Scroll of Burning Hands",
+            50,
+            0,
+            [BurningHands()],
+        )
+
 class HolySymbol(Equipment):
     """Holy Symbol - material component for Cleric/Paladin spells"""
     
@@ -289,9 +425,9 @@ def flail() -> Weapon:
 def glaive() -> Weapon:
     return Weapon("Glaive", 20, 6, "1d10", "slashing", two_handed=True, martial=True, reach=True, heavy=True)
 def greataxe() -> Weapon:
-    return Weapon("Greataxe", 30, 7, "1d12", "slashing", two_handed=True, heavy=True)
+    return Weapon("Greataxe", 30, 7, "1d12", "slashing", two_handed=True, heavy=True, martial=True)
 def greatsword() -> Weapon:
-    return Weapon("Greatsword", 50, 6, "2d6", "slashing", two_handed=True, heavy=True)
+    return Weapon("Greatsword", 50, 6, "2d6", "slashing", two_handed=True, heavy=True, martial=True)
 def halberd() -> Weapon:
     return Weapon("Halberd", 20, 6, "1d10", "slashing", two_handed=True, martial=True, reach=True, heavy=True)
 def lance() -> Weapon:
@@ -319,11 +455,11 @@ def warpick() -> Weapon:
 def whip() -> Weapon:
     return Weapon("Whip", 2, 3, "1d4", "slashing", finesse=True, reach=True, martial=True)
 def handcrossbow() -> Weapon:
-    return Weapon("Hand Crossbow", 75, 3, "1d6", "piercing", ranged=True, light=True)
+    return Weapon("Hand Crossbow", 75, 3, "1d6", "piercing", ranged=True, light=True, martial=True)
 def heavy_crossbow() -> Weapon:
-    return Weapon("Heavy Crossbow", 50, 18, "1d10", "piercing", ranged=True, heavy=True, two_handed=True)
+    return Weapon("Heavy Crossbow", 50, 18, "1d10", "piercing", ranged=True, heavy=True, two_handed=True, martial=True)
 def longbow() -> Weapon:
-    return Weapon("Longbow", 50, 2, "1d8", "piercing", ranged=True, heavy=True, two_handed=True)
+    return Weapon("Longbow", 50, 2, "1d8", "piercing", ranged=True, heavy=True, two_handed=True, martial=True)
 def padded_armor() -> Armor:
     return Armor("Padded Armor", 5, 8, 11, "light")
 def leather_armor() -> Armor:
@@ -361,10 +497,18 @@ def kite_shield() -> Shield:
 
 def ring_of_protection() -> Ring:
     return Ring("Ring of Protection +1", 1000, 0, 1)
+def ring_of_protection_plus_two() -> Ring:
+    return Ring("Ring of Protection +2", 4000, 0, 2)
+def ring_of_protection_plus_three() -> Ring:
+    return Ring("Ring of Protection +3", 9000, 0, 3)
 
 
 def rope() -> Equipment:
     return Equipment("Rope", 1, 5)
+def writing_kit() -> Equipment:
+    return Equipment("Kit de Escrita", 1, 1)
+def enhanced_writing_kit() -> Equipment:
+    return Equipment("Kit de Escrita Melhorado", 5, 1)
 def spellbook() -> Equipment:
     return Equipment("Spellbook", 100, 10)
 def holy_symbol() -> HolySymbol:
@@ -385,4 +529,8 @@ def superior_healing_potion() -> SuperiorHealingPotion:
     return SuperiorHealingPotion()
 def supreme_healing_potion() -> SupremeHealingPotion:
     return SupremeHealingPotion()
+def scroll_of_magic_missile() -> ScrollOfMagicMissile:
+    return ScrollOfMagicMissile()
+def scroll_of_burning_hands() -> ScrollOfBurningHands:
+    return ScrollOfBurningHands()
 

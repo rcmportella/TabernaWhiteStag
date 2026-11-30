@@ -1,0 +1,139 @@
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import pygame
+
+from character import Character
+from equipment import HealingPotion, dagger, ring_of_protection
+from party import Party
+from tavern import (
+    BACKPACK_LIST, DETAILS_LINE_HEIGHT, LEVEL_UP_BUTTON, PARTY_ACTION, PARTY_TRANSFER,
+    TARGET_CONFIRM, TARGET_NEXT, PartyViewScreen,
+)
+
+
+class PartyViewInventoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        cls.window = pygame.display.set_mode((1536, 1024))
+
+    @classmethod
+    def tearDownClass(cls):
+        pygame.quit()
+
+    def setUp(self):
+        self.hero = Character("Herói")
+        self.ally = Character("Aliado")
+        self.party = Party(self.hero)
+        self.party.members.append(self.ally)
+        self.context = SimpleNamespace(
+            party=self.party,
+            tavern_background=pygame.Surface(self.window.get_size()),
+        )
+        self.screen = PartyViewScreen(self.context, "equipment")
+
+    def select_item(self, item):
+        index = next(
+            index for index, (candidate, _) in enumerate(self.screen.backpack_rows())
+            if candidate is item
+        )
+        position = (
+            BACKPACK_LIST.x + 20,
+            BACKPACK_LIST.y + 8 + index * DETAILS_LINE_HEIGHT + 5,
+        )
+        self.screen._handle_backpack_click(position)
+        self.assertIs(self.screen.selected_item, item)
+
+    def test_potion_can_be_used_on_self_or_another_member(self):
+        potion = HealingPotion()
+        self.hero.add_item(potion)
+        self.hero.current_hp = 1
+        self.ally.current_hp = 1
+        self.select_item(potion)
+        self.screen._handle_backpack_click(PARTY_ACTION.center)
+        self.assertEqual(self.screen.target_index, 0)
+        self.screen._handle_backpack_click(TARGET_NEXT.center)
+        self.assertEqual(self.screen.target_index, 1)
+
+        with patch("equipment.dice.d4", return_value=4):
+            self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+
+        self.assertEqual(self.hero.current_hp, 1)
+        self.assertEqual(self.ally.current_hp, min(5, self.ally.max_hp))
+        self.assertTrue(potion.used)
+        self.assertNotIn(potion, self.hero.inventory)
+
+    def test_potion_can_be_used_on_self_without_changing_target(self):
+        potion = HealingPotion()
+        self.hero.add_item(potion)
+        self.hero.current_hp = 1
+        self.select_item(potion)
+        self.screen._handle_backpack_click(PARTY_ACTION.center)
+        self.assertEqual(self.screen.target_index, 0)
+
+        with patch("equipment.dice.d4", return_value=4):
+            self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+
+        self.assertEqual(self.hero.current_hp, min(5, self.hero.max_hp))
+        self.assertTrue(potion.used)
+        self.assertNotIn(potion, self.hero.inventory)
+
+    def test_transfer_moves_item_to_selected_party_member(self):
+        item = dagger()
+        self.hero.add_item(item)
+        self.select_item(item)
+        self.screen._handle_backpack_click(PARTY_TRANSFER.center)
+        self.assertEqual(self.screen.target_index, 1)
+
+        self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+
+        self.assertNotIn(item, self.hero.inventory)
+        self.assertIs(self.ally.inventory[0], item)
+        self.assertIn(self.ally.name, self.screen.message)
+        self.assertIsNone(self.screen.selected_item)
+
+    def test_transfer_ring_to_another_party_member(self):
+        item = ring_of_protection()
+        self.hero.add_item(item)
+        self.select_item(item)
+        self.screen._handle_backpack_click(PARTY_TRANSFER.center)
+        self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+
+        self.assertNotIn(item, self.hero.inventory)
+        self.assertIs(self.ally.inventory[0], item)
+
+    def test_transfer_reports_when_there_is_no_other_party_member(self):
+        self.party.members.pop()
+        item = dagger()
+        self.hero.add_item(item)
+        self.select_item(item)
+
+        self.screen._handle_backpack_click(PARTY_TRANSFER.center)
+
+        self.assertIn("Não há outro personagem", self.screen.message)
+        self.assertIn(item, self.hero.inventory)
+
+    def test_level_up_button_requires_xp_and_advances_one_level(self):
+        self.screen.mode = "character"
+        self.hero.gain_experience(299)
+
+        self.screen._handle_click(LEVEL_UP_BUTTON.center)
+        self.assertEqual(self.hero.level, 1)
+
+        self.hero.gain_experience(1)
+        self.screen._handle_click(LEVEL_UP_BUTTON.center)
+
+        self.assertEqual(self.hero.level, 2)
+        self.assertEqual(self.hero.proficiency_bonus, 2)
+        self.assertIn("Nível aumentado para 2", self.screen.message)
+
+
+if __name__ == "__main__":
+    unittest.main()

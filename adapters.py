@@ -157,7 +157,7 @@ class PauseMenuScreen(Screen):
     def __getattr__(self, name):
         # Only called when normal lookup fails (i.e. the attribute isn't on
         # PauseMenuScreen itself). Delegate to ctx so PauseMenu can read
-        # party, hero, save_slot, save_directory, accepted_quests, etc.
+        # party, hero, save_slot, save_directory, quest journal, etc.
         ctx = self.__dict__.get("ctx")
         if ctx is None:
             raise AttributeError(name)

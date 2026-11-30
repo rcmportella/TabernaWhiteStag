@@ -12,7 +12,8 @@ class Spell:
     def __init__(self, name, level, school, casting_time="1 action",
                  range_ft=30, duration="Instantaneous", description="", *,
                  ritual: bool = False, components: tuple[str, ...] = (),
-                 material_component: str | None = None, concentration: bool = False):
+                 material_component: str | None = None, concentration: bool = False,
+                 area_shape: str | None = None, area_size_ft: int = 0):
         self.name = name
         self.level = level  # 0 for cantrips, 1-9 for spell levels
         self.school = school  # Evocation, Abjuration, etc.
@@ -24,6 +25,12 @@ class Spell:
         self.components = tuple(components)
         self.material_component = material_component
         self.concentration = concentration
+        if area_shape not in (None, "cone", "line", "sphere"):
+            raise ValueError("Area shape must be cone, line, sphere, or None")
+        if area_shape and (type(area_size_ft) is not int or area_size_ft <= 0):
+            raise ValueError("Area size must be a positive number of feet")
+        self.area_shape = area_shape
+        self.area_size_ft = area_size_ft
 
     def duration_in_rounds(self, caster):
         """Convert the spell duration text to six-second combat rounds."""
@@ -163,27 +170,33 @@ class Fireball(Spell):
             range_ft=150,
             components=("V", "S", "M"),
             material_component="a ball of bat guano and sulfur",
+            area_shape="sphere",
+            area_size_ft=20,
             description="A bright streak explodes with a roar dealing 8d6 fire damage. Reflex save DC 15 for half."
         )
         
-    def cast(self, caster, target=None):
-        if target is None:
-            return "No target selected for Fireball"
-            
+    def cast(self, caster, targets=None):
+        if targets is None:
+            targets = []
+        if not isinstance(targets, (list, tuple)):
+            targets = [targets]
         damage = dice.d6(8)
-        
-        # Target makes Reflex save
         save_dc = 15
-        save_roll = target.saving_throw('reflex')
-        
-        if save_roll >= save_dc:
-            damage = damage // 2
-            result = f"{target.name} saves! Takes {damage} fire damage (halved)."
-        else:
-            result = f"{target.name} fails save! Takes {damage} fire damage!"
-            
-        target.take_damage(damage)
-        return f"{self.name} engulfs the area! {result}"
+        results = []
+        for target in targets:
+            dealt = damage
+            save_roll = target.saving_throw_against_magic('reflex')
+            if save_roll >= save_dc:
+                dealt //= 2
+                result = "saved"
+            else:
+                result = "failed"
+            target.take_damage(dealt)
+            results.append(
+                f"{target.name} {result} and takes {dealt} fire damage")
+        if not results:
+            return f"{self.name} explodes, but catches no targets."
+        return f"{self.name} engulfs the area: {'; '.join(results)}."
 
 
 class CureWounds(Spell):
@@ -244,7 +257,7 @@ class Sacred_Flame(Spell):
         damage = dice.d8()
 
         save_dc = 13
-        save_roll = target.saving_throw('dexterity')
+        save_roll = target.saving_throw_against_magic('dexterity')
 
         if save_roll >= save_dc:
             damage = damage // 2
@@ -309,26 +322,35 @@ class BurningHands(Spell):
             school="Evocation",
             range_ft=15,
             components=("V", "S"),
-            description="A cone of fire deals 3d4 fire damage. Reflex save DC 13 for half."
+            area_shape="cone",
+            area_size_ft=15,
+            description="A cone of fire deals 3d6 fire damage. Reflex save DC 13 for half."
         )
         
-    def cast(self, caster, target=None):
-        if target is None:
-            return "No target selected for Burning Hands"
-            
-        damage = dice.d4(3)
-        
+    def cast(self, caster, targets=None):
+        if targets is None:
+            targets = []
+        if not isinstance(targets, (list, tuple)):
+            targets = [targets]
+        damage = dice.d6(3)
         save_dc = 13
-        save_roll = target.saving_throw('reflex')
-        
-        if save_roll >= save_dc:
-            damage = damage // 2
-            result = f"{target.name} partially dodges! Takes {damage} fire damage (halved)."
-        else:
-            result = f"{target.name} is engulfed! Takes {damage} fire damage!"
-            
-        target.take_damage(damage)
-        return f"Flames shoot from {caster.name}'s hands! {result}"
+        results = []
+        for target in targets:
+            dealt = damage
+            save_roll = target.saving_throw_against_magic('reflex')
+            if save_roll >= save_dc:
+                dealt //= 2
+                result = "dodges"
+            else:
+                result = "is engulfed"
+            target.take_damage(dealt)
+            results.append(f"{target.name} {result} and takes {dealt} fire damage")
+        if not results:
+            return f"Flames shoot from {caster.name}'s hands but hit nobody."
+        return (
+            f"Flames shoot from {caster.name}'s hands: "
+            f"{'; '.join(results)}."
+        )
 
 
 class LightningBolt(Spell):
@@ -342,26 +364,36 @@ class LightningBolt(Spell):
             range_ft=120,
             components=("V", "S", "M"),
             material_component="a bit of fur and a crystal rod",
+            area_shape="line",
+            area_size_ft=120,
             description="A stroke of lightning deals 8d6 electricity damage. Reflex save DC 15 for half."
         )
         
-    def cast(self, caster, target=None):
-        if target is None:
-            return "No target selected for Lightning Bolt"
-            
+    def cast(self, caster, targets=None):
+        if targets is None:
+            targets = []
+        if not isinstance(targets, (list, tuple)):
+            targets = [targets]
         damage = dice.d6(8)
-        
         save_dc = 15
-        save_roll = target.saving_throw('reflex')
-        
-        if save_roll >= save_dc:
-            damage = damage // 2
-            result = f"{target.name} partially evades! Takes {damage} electricity damage (halved)."
-        else:
-            result = f"{target.name} is struck! Takes {damage} electricity damage!"
-            
-        target.take_damage(damage)
-        return f"A bolt of lightning streaks forth! {result}"
+        results = []
+        for target in targets:
+            dealt = damage
+            if target.saving_throw_against_magic('reflex') >= save_dc:
+                dealt //= 2
+                result = "partially evades"
+            else:
+                result = "is struck"
+            target.take_damage(dealt)
+            results.append(
+                f"{target.name} {result} and takes {dealt} electricity damage"
+            )
+        if not results:
+            return "A bolt of lightning streaks forth but hits nobody."
+        return (
+            "A bolt of lightning streaks forth: "
+            f"{'; '.join(results)}."
+        )
 
 
 class Bless(Spell):
@@ -444,8 +476,9 @@ class RayOfFrost(Spell):
             
         # Make a ranged touch attack
         int_mod = caster.get_ability_modifier('intelligence')
-        attack_roll = dice.d20(
-            1, caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod)
+        attack_roll = caster.roll_attack_check(
+            caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod
+        )
         
         if attack_roll >= target.get_armor_class():
             damage = dice.d8()
@@ -474,7 +507,7 @@ class AcidSplash(Spell):
         damage = dice.d6()
         
         save_dc = 13
-        save_roll = target.saving_throw('reflex')
+        save_roll = target.saving_throw_against_magic('reflex')
         
         if save_roll >= save_dc:
             return f"{target.name} dodges the acid splash! No damage."
@@ -523,7 +556,7 @@ class FireBolt(Spell):
         damage = dice.d10()
 
         save_dc = 13
-        save_roll = target.saving_throw('reflex')
+        save_roll = target.saving_throw_against_magic('reflex')
 
         if save_roll >= save_dc:
             return f"{target.name} dodges the fire bolt! No damage."
@@ -551,7 +584,7 @@ class SorcerousBurst(Spell):
         damage = dice.d8()
 
         save_dc = 13
-        save_roll = target.saving_throw('reflex')
+        save_roll = target.saving_throw_against_magic('reflex')
 
         if save_roll >= save_dc:
             return f"{target.name} dodges the sorcerous burst! No damage."

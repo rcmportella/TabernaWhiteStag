@@ -10,9 +10,13 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 
 from character import Character
+from combat import Combat, Combatant
+from equipment import Scroll, ScrollOfMagicMissile
+from monster import GiantRat
 from party import Party
 from savegame import GameState, load_game, save_game
-from spell import DetectMagic, SPELL_LIBRARY, Spell
+from spell import DetectMagic, MagicMissile, Shield_of_Faith, SPELL_LIBRARY, Spell
+from tilemap import TileMap
 
 
 class SpellMetadataTests(unittest.TestCase):
@@ -88,6 +92,56 @@ class SpellMetadataTests(unittest.TestCase):
         self.assertEqual(spell.name, "Detect Magic")
         self.assertTrue(spell.ritual)
         self.assertEqual(spell.components, ("V", "S"))
+
+    def test_scroll_class_restrictions_for_each_contained_spell(self):
+        for char_class in ("Wizard", "Sorcerer", "Cleric", "Paladin", "Fighter"):
+            for spell_class in (MagicMissile, Shield_of_Faith):
+                with self.subTest(char_class=char_class, spell=spell_class.__name__):
+                    hero = Character("Hero", char_class=char_class)
+                    scroll = Scroll("Mixed Scroll", 25, 0,
+                                    [MagicMissile(), Shield_of_Faith()])
+                    hero.add_item(scroll)
+                    selected = next(s for s in scroll.spells if type(s) is spell_class)
+                    target = GiantRat() if spell_class is MagicMissile else hero
+                    allowed = (
+                        char_class in ("Wizard", "Sorcerer")
+                        if spell_class is MagicMissile
+                        else char_class in ("Cleric", "Paladin")
+                    )
+                    if allowed:
+                        hero.use_inventory_item(scroll, target, selected)
+                        self.assertTrue(scroll.used)
+                        self.assertNotIn(scroll, hero.inventory)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "cannot use"):
+                            hero.use_inventory_item(scroll, target, selected)
+                        self.assertFalse(scroll.used)
+                        self.assertIn(scroll, hero.inventory)
+
+    def test_combat_filters_scroll_spells_by_class(self):
+        hero = Character("Hero", char_class="Cleric")
+        scroll = ScrollOfMagicMissile()
+        hero.add_item(scroll)
+        tilemap = TileMap(tile_size=96, cols=8, rows=8, tile_count=1)
+        combat = Combat(pygame.display.get_surface(), Party(hero), tilemap, [])
+        hero_combatant = next(c for c in combat.combatants if c.entity is hero)
+        enemy = Combatant(GiantRat(), False, tile_size=96)
+        combat.combatants = [hero_combatant, enemy]
+        combat.turn_index = 0
+        hero_combatant.x, hero_combatant.y = 1, 1
+        enemy.x, enemy.y = 5, 1
+        spell = SPELL_LIBRARY["magic_missile"]
+
+        self.assertNotIn(spell, combat._get_castable_spells())
+        combat._cast_spell_on_target(spell, enemy)
+        self.assertIn(scroll, hero.inventory)
+        self.assertFalse(hero_combatant.has_acted)
+
+        hero.char_class = "Sorcerer"
+        self.assertIn(spell, combat._get_castable_spells())
+        combat._cast_spell_on_target(spell, enemy)
+        self.assertNotIn(scroll, hero.inventory)
+        self.assertTrue(hero_combatant.has_acted)
 
 
 if __name__ == "__main__":

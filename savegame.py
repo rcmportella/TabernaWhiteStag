@@ -11,13 +11,15 @@ from character import Character, PREPARED_SPELL_LIMITS
 from character_creation import PORTRAITS_DIR, load_portraits
 from equipment import (
     Armor, Equipment, HealingPotion, HolySymbol, HolyWater, RationPack, Ring, Shield, Weapon,
+    Scroll, ScrollOfMagicMissile,
 )
 from party import Party
+from quests import QUEST_CATALOG, QuestJournal
 from spell import SPELL_LIBRARY
 
 SAVE_PATH = Path(__file__).resolve().parent / "savegame.json"
 SLOT_COUNT = 4
-VERSION = 1
+VERSION = 2
 
 
 def slot_path(slot: int, directory: Path = SAVE_PATH.parent) -> Path:
@@ -78,14 +80,25 @@ class GameState:
     hero: Character
     party: Party
     recruits: list[tuple[Character, str]]
-    accepted_quests: set[str]
+    quests: QuestJournal
     location: str
     theron_intro_seen: bool = False
     aveline_intro_seen: bool = False
     theron_rumors_heard: set[str] = field(default_factory=set)
     aveline_rumors_heard: set[str] = field(default_factory=set)
-    edrick_mission_accepted: bool = False
-    edrick_cellar_cleared: bool = False
+
+    def __post_init__(self):
+        if isinstance(self.quests, set):
+            journal = QuestJournal()
+            for value in self.quests:
+                quest_id = next((
+                    definition.id
+                    for definition in QUEST_CATALOG.values()
+                    if value in (definition.id, definition.description)
+                ), None)
+                if quest_id:
+                    journal.accept(quest_id)
+            self.quests = journal
 
 
 INT_FIELDS = (
@@ -135,7 +148,7 @@ def _item_data(item):
         return {"type": "text", "value": item}
     item_type = type(item)
     if item_type not in (Equipment, Weapon, Armor, Shield, Ring, HealingPotion, HolySymbol,
-                         HolyWater, RationPack):
+                         HolyWater, RationPack, Scroll, ScrollOfMagicMissile):
         raise SaveError(f"Item não suportado no salvamento: {type(item).__name__}")
     data = {"type": item_type.__name__, "name": item.name,
             "cost": item.cost, "weight": item.weight, "image_name": item.image_name}
@@ -152,6 +165,11 @@ def _item_data(item):
         data["used"] = item.used
     elif item_type is RationPack:
         data["quantity"] = item.quantity
+    elif item_type in (Scroll, ScrollOfMagicMissile):
+        data["used"] = item.used
+        data["spells"] = [
+            _spell_key(spell) for spell in item.spells
+        ]
     return data
 
 
@@ -210,6 +228,26 @@ def _item_from_data(data):
         item = HolyWater(name, cost, weight)
         item.used = data["used"]
         return _item_image_from_data(item, data)
+    if kind in ("Scroll", "ScrollOfMagicMissile"):
+        if type(data.get("used")) is not bool:
+            raise SaveError("Estado do pergaminho inválido")
+        spell_keys = data.get("spells")
+        if not isinstance(spell_keys, list) or not spell_keys:
+            raise SaveError("Lista de magias do pergaminho inválida")
+        spells = []
+        for key in spell_keys:
+            key = _string(key, "magia do pergaminho")
+            spell = SPELL_LIBRARY.get(key)
+            if spell is None:
+                raise SaveError(f"Magia desconhecida no pergaminho: {key}")
+            spells.append(spell)
+        if kind == "ScrollOfMagicMissile":
+            item = ScrollOfMagicMissile()
+        else:
+            item = Scroll(name, cost, weight, spells)
+        item.name, item.cost, item.weight = name, cost, weight
+        item.used = data["used"]
+        return _item_image_from_data(item, data)
     if kind in ("HealingPotion", "RationPack"):
         Equipment(name, cost, weight)
         item = HealingPotion() if kind == "HealingPotion" else RationPack()
@@ -266,6 +304,7 @@ def _character_data(character):
         "gender": character.gender, "alignment": character.alignment,
         "portrait_id": character.portrait_id,
         **{field: getattr(character, field) for field in INT_FIELDS},
+        "exhaustion_level": character.exhaustion_level,
         "gold": character.gold,
         "inventory": [_item_data(item) for item in character.inventory],
         "equipped": equipped,
@@ -281,12 +320,18 @@ def _character_data(character):
 def _character_from_data(data, portraits):
     data = _object(data, "personagem")
     values = {field: _integer(data[field], field) for field in INT_FIELDS}
+    exhaustion_level = _integer(data.get("exhaustion_level", 0), "exaustão")
+    if not 0 <= exhaustion_level <= 5:
+        raise SaveError("Nível de exaustão inválido")
     if values["level"] < 1 or values["max_hp"] < 1:
         raise SaveError("Nível ou pontos de vida máximos inválidos")
     character = Character(_string(data["name"], "nome"),
                           _string(data["char_class"], "classe"), values["level"])
     for field, value in values.items():
         setattr(character, field, value)
+    character.exhaustion_level = exhaustion_level
+    if exhaustion_level == 5:
+        character._die()
     character.gold = _number(data["gold"], "ouro")
     character.gender = _optional_string(data["gender"], "gênero")
     character.alignment = _optional_string(data["alignment"], "alinhamento")
@@ -408,24 +453,21 @@ def _state_data(state):
         raise SaveError("Estado do diálogo de Theron inválido")
     if type(state.aveline_intro_seen) is not bool:
         raise SaveError("Estado do diálogo de Aveline inválido")
-    if type(state.edrick_mission_accepted) is not bool:
-        raise SaveError("Estado da missão de Edrick inválido")
-    if type(state.edrick_cellar_cleared) is not bool:
-        raise SaveError("Estado do porão de Edrick inválido")
+    if not isinstance(state.quests, QuestJournal):
+        raise SaveError("Diário de missões inválido")
     for rumors in (state.theron_rumors_heard, state.aveline_rumors_heard):
         if not isinstance(rumors, set):
             raise SaveError("Rumores ouvidos devem ser um conjunto")
         for rumor in rumors:
             _string(rumor, "rumor ouvido")
     return {"version": VERSION, "characters": [_character_data(c) for c in characters],
-            "members": members, "recruits": recruits, "quests": sorted(state.accepted_quests),
+            "members": members, "recruits": recruits,
+            "quests": state.quests.to_dict(),
             "location": state.location, "position": state.party.position,
             "theron_intro_seen": state.theron_intro_seen,
             "aveline_intro_seen": state.aveline_intro_seen,
             "theron_rumors_heard": sorted(state.theron_rumors_heard),
-            "aveline_rumors_heard": sorted(state.aveline_rumors_heard),
-            "edrick_mission_accepted": state.edrick_mission_accepted,
-            "edrick_cellar_cleared": state.edrick_cellar_cleared}
+            "aveline_rumors_heard": sorted(state.aveline_rumors_heard)}
 
 
 def _state_from_data(data):
@@ -461,7 +503,10 @@ def _state_from_data(data):
         recruits.append((character_at(record["character"]), _string(record["label"], "classe")))
     if len({id(character) for character, _ in recruits}) != len(recruits):
         raise SaveError("Lista de recrutas duplicada")
-    quests = {_string(quest, "missão") for quest in _list(data["quests"], "missões")}
+    try:
+        quests = QuestJournal.from_dict(data["quests"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SaveError(f"Diário de missões inválido: {exc}") from exc
     location = _string(data["location"], "local")
     if location not in ("tavern", "outside", "blacksmith", "plaza", "county",
                         "edrick", "pelor"):
@@ -472,19 +517,12 @@ def _state_from_data(data):
     aveline_intro_seen = data.get("aveline_intro_seen", False)
     if type(aveline_intro_seen) is not bool:
         raise SaveError("Estado do diálogo de Aveline inválido")
-    edrick_mission_accepted = data.get("edrick_mission_accepted", False)
-    if type(edrick_mission_accepted) is not bool:
-        raise SaveError("Estado da missão de Edrick inválido")
-    edrick_cellar_cleared = data.get("edrick_cellar_cleared", False)
-    if type(edrick_cellar_cleared) is not bool:
-        raise SaveError("Estado do porão de Edrick inválido")
     theron_rumors = {_string(rumor, "rumor ouvido") for rumor in
                      _list(data.get("theron_rumors_heard", []), "rumores de Theron")}
     aveline_rumors = {_string(rumor, "rumor ouvido") for rumor in
                       _list(data.get("aveline_rumors_heard", []), "rumores de Aveline")}
     return GameState(characters[0], party, recruits, quests, location, theron_intro_seen,
-                     aveline_intro_seen, theron_rumors, aveline_rumors,
-                     edrick_mission_accepted, edrick_cellar_cleared)
+                     aveline_intro_seen, theron_rumors, aveline_rumors)
 
 
 def save_game(state: GameState, path: Path = SAVE_PATH):

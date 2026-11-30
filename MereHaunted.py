@@ -16,6 +16,7 @@ from screens import Transition
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from monster import Zombie
+from quests import MERE_QUEST_ID
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "MereHaunted.png"
@@ -44,7 +45,8 @@ def build_mere_haunted_dialog(host) -> Dialog:
         result = combat.run()
 
         if result == "victory":
-            host.mere_plaza_cleared = True
+            host.accept_quest(MERE_QUEST_ID)
+            host.quests.mark_ready(MERE_QUEST_ID, "mere_plaza_cleared")
             return "plazacleared"
         # defeat or quit — end the game.
         host.game_over = True
@@ -57,7 +59,6 @@ def build_mere_haunted_dialog(host) -> Dialog:
         """Return to the county map. The player stays positioned at Mere
         (county_location remains "mere") so they can travel back to Guluvia
         or elsewhere from the map."""
-        host.mere_plaza_cleared = True
         from guluvia import CountyScreen
         dialog.pending_transition = Transition.replace(CountyScreen(host))
         dialog.close()
@@ -113,7 +114,12 @@ def build_mere_haunted_dialog(host) -> Dialog:
         ),
     ]
 
-    start = "plazacleared" if host.mere_plaza_cleared else "intro0"
+    start = (
+        "plazacleared"
+        if host.quest_ready(MERE_QUEST_ID)
+        or host.quest_completed(MERE_QUEST_ID)
+        else "intro0"
+    )
     return Dialog(nodes, start, background, host=host)
 
 
