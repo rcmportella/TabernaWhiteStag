@@ -13,7 +13,9 @@ class Spell:
                  range_ft=30, duration="Instantaneous", description="", *,
                  ritual: bool = False, components: tuple[str, ...] = (),
                  material_component: str | None = None, concentration: bool = False,
-                 area_shape: str | None = None, area_size_ft: int = 0):
+                 area_shape: str | None = None, area_size_ft: int = 0,
+                 material_requirements: tuple[tuple[str, ...], ...] = (),
+                 requires_target: bool = False):
         self.name = name
         self.level = level  # 0 for cantrips, 1-9 for spell levels
         self.school = school  # Evocation, Abjuration, etc.
@@ -24,6 +26,8 @@ class Spell:
         self.ritual = ritual
         self.components = tuple(components)
         self.material_component = material_component
+        self.material_requirements = material_requirements
+        self.requires_target = requires_target
         self.concentration = concentration
         if area_shape not in (None, "cone", "line", "sphere"):
             raise ValueError("Area shape must be cone, line, sphere, or None")
@@ -55,6 +59,14 @@ class Spell:
             duration_rounds,
             **effect,
         )
+
+    @staticmethod
+    def roll_attack(caster, target, modifier):
+        """Roll a spell attack, accounting for effects on the target."""
+        attack_roll = caster.roll_attack_check(modifier)
+        if target.has_effect_tag("attacks_against_disadvantage"):
+            attack_roll = min(attack_roll, caster.roll_attack_check(modifier))
+        return attack_roll
         
     def cast(self, caster, target=None):
         """
@@ -112,6 +124,7 @@ class MageArmor(Spell):
             duration="8 hours",
             components=("V", "S", "M"),
             material_component="a piece of cured leather",
+            material_requirements=(("cured_leather",),),
             description="A protective magical force surrounds the target, granting +4 armor bonus to AC. Ends if the target dons armor."
         )
         
@@ -134,6 +147,8 @@ class Sleep(Spell):
             duration="1 minute",
             components=("V", "S", "M"),
             material_component="a pinch of sand or rose petals",
+            material_requirements=(("sand", "rose_petals"),),
+            requires_target=True,
             concentration=True,
             description="Creates a magical slumber. Rolls 2d4 hit points of creatures; those with lowest HP fall asleep first. Undead and creatures immune to sleep are unaffected."
         )
@@ -170,6 +185,7 @@ class Fireball(Spell):
             range_ft=150,
             components=("V", "S", "M"),
             material_component="a ball of bat guano and sulfur",
+            material_requirements=(("bat_guano",), ("sulfur",)),
             area_shape="sphere",
             area_size_ft=20,
             description="A bright streak explodes with a roar dealing 8d6 fire damage. Reflex save DC 15 for half."
@@ -364,6 +380,7 @@ class LightningBolt(Spell):
             range_ft=120,
             components=("V", "S", "M"),
             material_component="a bit of fur and a crystal rod",
+            material_requirements=(("fur",), ("crystal_rod",)),
             area_shape="line",
             area_size_ft=120,
             description="A stroke of lightning deals 8d6 electricity damage. Reflex save DC 15 for half."
@@ -407,6 +424,7 @@ class Bless(Spell):
             duration="1 minute",
             components=("V", "S", "M"),
             material_component="a holy symbol worth at least 5 gp",
+            material_requirements=(("holy_symbol",),),
             description="Allies gain +1 to attack rolls and saving throws."
         )
         
@@ -476,8 +494,10 @@ class RayOfFrost(Spell):
             
         # Make a ranged touch attack
         int_mod = caster.get_ability_modifier('intelligence')
-        attack_roll = caster.roll_attack_check(
-            caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod
+        attack_roll = self.roll_attack(
+            caster,
+            target,
+            caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod,
         )
         
         if attack_roll >= target.get_armor_class():
@@ -603,6 +623,7 @@ class Light(Spell):
             range_ft=60,
             components=("V", "M"),
             material_component="a firefly or phosphorescent moss",
+            material_requirements=(("firefly", "phosphorescent_moss"),),
             description="You create a magical light source. The light lasts for 1 hour."
         )
 
@@ -658,6 +679,7 @@ class FeatherFall(Spell):
             duration="1 minute/level",
             components=("V", "M"),
             material_component="a small feather or a piece of down",
+            material_requirements=(("feather", "down"),),
             description="You slow the descent of up to five falling creatures within range."
         )
 
@@ -783,7 +805,194 @@ class Heroism(Spell):
             temporary_hp=temp_hp,
         )
         return f"{self.name} grants {target.name} {temp_hp} hit points and immunity to fear!"
-    
+
+
+class Aid(Spell):
+    """Aid - grants temporary hit points to up to three creatures."""
+
+    def __init__(self):
+        super().__init__(
+            name="Aid",
+            level=2,
+            school="Abjuration",
+            range_ft=30,
+            duration="8 hours",
+            components=("V", "S", "M"),
+            material_component="a tiny strip of white cloth",
+            material_requirements=(("white_cloth",),),
+            description=(
+                "Bolsters up to three creatures with 5 temporary hit points "
+                "each for 8 hours."
+            ),
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            targets = [caster]
+        elif isinstance(target, (list, tuple)):
+            targets = list(target)
+        else:
+            targets = [target]
+
+        if not targets:
+            raise ValueError("No targets selected for Aid")
+        if len(targets) > 3:
+            raise ValueError("Aid can target at most three creatures")
+
+        for affected in targets:
+            self.apply_effect(caster, affected, temporary_hp=5)
+        names = ", ".join(affected.name for affected in targets)
+        return f"{self.name} grants {names} 5 temporary hit points for 8 hours!"
+
+
+class Blur(Spell):
+    """Blur - makes attacks against the caster harder to land."""
+
+    def __init__(self):
+        super().__init__(
+            name="Blur",
+            level=2,
+            school="Illusion",
+            range_ft=0,
+            duration="1 minute",
+            components=("V",),
+            concentration=True,
+            description=(
+                "The caster becomes blurred and attacks against them have "
+                "disadvantage for 1 minute."
+            ),
+        )
+
+    def cast(self, caster, target=None):
+        if target is not None and target is not caster:
+            return "Blur can only be cast on the caster"
+        self.apply_effect(
+            caster,
+            caster,
+            tags=("attacks_against_disadvantage",),
+        )
+        return f"{caster.name} is blurred; attacks against them have disadvantage!"
+
+
+class DragonsBreath(Spell):
+    """Grant an ally a single elemental breath attack."""
+
+    DAMAGE_TYPES = ("acid", "cold", "fire", "lightning", "poison")
+
+    def __init__(self):
+        super().__init__(
+            name="Dragon's Breath", level=2, school="Transmutation",
+            range_ft=5, duration="1 minute", components=("V", "S", "M"),
+            material_component="a hot pepper", concentration=True,
+            material_requirements=(("hot_pepper",),),
+            description="Grant one creature a 3d6 elemental breath in a 15-foot cone.",
+        )
+
+    def cast(self, caster, target=None, *, damage_type):
+        if damage_type not in self.DAMAGE_TYPES:
+            raise ValueError(f"Invalid Dragon's Breath damage type: {damage_type!r}")
+        if target is None:
+            target = caster
+        caster.end_dragon_breath_concentration()
+        target.add_temporary_effect(
+            "dragons_breath", self.duration_in_rounds(caster),
+            tags=("dragons_breath",),
+        )
+        ability = "charisma" if caster.char_class == "Sorcerer" else "intelligence"
+        target.active_effects["dragons_breath"].update(
+            caster=caster, damage_type=damage_type,
+            save_dc=8 + caster.proficiency_bonus + caster.get_ability_modifier(ability),
+        )
+        caster.dragon_breath_target = target
+        return f"{target.name} gains a {damage_type} breath attack."
+
+    def exhale(self, source, targets):
+        effect = source.active_effects.get("dragons_breath")
+        if effect is None:
+            raise ValueError("Dragon's Breath is not active")
+        damage_type = effect["damage_type"]
+        damage = dice.d6(3)
+        results = []
+        for target in targets:
+            saved = target.saving_throw_against_magic("dexterity") >= effect["save_dc"]
+            dealt = damage // 2 if saved else damage
+            target.take_damage(dealt)
+            results.append(f"{target.name} takes {dealt} {damage_type} damage")
+        source.remove_temporary_effect("dragons_breath")
+        return "; ".join(results) if results else f"{source.name} breathes {damage_type}, hitting no one."
+
+
+class DivineSmite(Spell):
+    """Divine Smite - radiant damage delivered after a successful weapon hit."""
+
+    def __init__(self):
+        super().__init__(
+            name="Divine Smite",
+            level=1,
+            school="Invocation",
+            casting_time="1 bonus action",
+            range_ft=5,
+            components=(),
+            description=(
+                "After a successful hit, deal 2d8 radiant damage, or 3d8 if "
+                "the target is a fiend or undead."
+            ),
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            return "No target selected for Divine Smite"
+
+        extra_die = (
+            1 if getattr(target, "creature_type", None) in ("fiend", "undead")
+            else 0
+        )
+        damage = dice.d8(2 + extra_die)
+        target.take_damage(damage)
+        bonus_text = " (including 1d8 against fiend or undead)" if extra_die else ""
+        return (
+            f"{self.name} deals {damage} radiant damage to {target.name}"
+            f"{bonus_text}!"
+        )
+
+
+class AcidArrow(Spell):
+    """Acid Arrow spell"""
+
+    def __init__(self):
+        super().__init__(
+            name="Acid Arrow",
+            level=2,
+            school="Evocation",
+            range_ft=90,
+            components=("V", "S", "M"),
+            material_component="a powdered rhubarb leaf",
+            material_requirements=(("powdered_rhubarb",),),
+            requires_target=True,
+            description="A magical arrow of acid deals 4d4 acid damage on hit."
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            return "No target selected for Acid Arrow"
+
+        # Make a ranged touch attack
+        int_mod = caster.get_ability_modifier('intelligence')
+        attack_roll = self.roll_attack(
+            caster,
+            target,
+            caster.base_attack_bonus + caster.get_effect_modifier("attack") + int_mod,
+        )
+
+        if attack_roll >= target.get_armor_class():
+            damage = dice.d4(4,0)
+            target.take_damage(damage)
+            return f"An acid arrow strikes {target.name} for {damage} acid damage!"
+        else:
+            damage = dice.d4(4,0) // 2  # Optional: splash damage could be applied here if desired
+            return f"The acid arrow splashes {target.name} for {damage} acid damage!"
+
+
 # Spell library - available spells
 SPELL_LIBRARY = {
     # Cantrips (Level 0)
@@ -815,7 +1024,14 @@ SPELL_LIBRARY = {
     'guiding_bolt': Guiding_Bolt(),
     'shield_of_faith': Shield_of_Faith(),
     'heroism': Heroism(),
-    
+    'divine_smite': DivineSmite(),
+
+    # Level 2
+    'acid_arrow': AcidArrow(),
+    'aid': Aid(),
+    'blur': Blur(),
+    'dragons_breath': DragonsBreath(),
+
     # Level 3
     'fireball': Fireball(),
     'lightning_bolt': LightningBolt(),
@@ -840,7 +1056,12 @@ SPELL_LISTS = {
         "sleep", 
         "feather_fall", 
         "thunderwave",
-        
+
+        # Nível 2
+        "acid_arrow",
+        "blur",
+        "dragons_breath",
+
         # Nível 3
         "fireball", 
         "lightning_bolt"
@@ -864,7 +1085,11 @@ SPELL_LISTS = {
         "sleep", 
         "feather_fall", 
         "thunderwave",
-        
+
+        # Nível 2
+        "blur",
+        "dragons_breath",
+
         # Nível 3
         "fireball", 
         "lightning_bolt"
@@ -879,7 +1104,10 @@ SPELL_LISTS = {
         "cure_light_wounds",
         "bless",
         "shield_of_faith",
-        "guiding_bolt"
+        "guiding_bolt",
+
+        # Nível 2
+        "aid"
     },
     "Paladin": {
         # Cantrips (Nível 0)
@@ -889,13 +1117,20 @@ SPELL_LISTS = {
         "cure_light_wounds",
         "bless",
         "shield_of_faith",
-        "heroism"
-    }
+        "heroism",
+        "divine_smite",
+
+        # Nível 2
+        "aid"
+    },
+    "Bard": {"aid"},
+    "Druid": {"aid"},
+    "Ranger": {"aid"},
 }
 
 def get_spell(spell_name):
     """Get a spell from the library by name"""
-    return SPELL_LIBRARY.get(spell_name.lower().replace(' ', '_'))
+    return SPELL_LIBRARY.get(spell_name.lower().replace("'", "").replace(' ', '_'))
 
 
 def list_spells_by_level(level):

@@ -13,6 +13,7 @@ from equipment import (
     Armor, Equipment, HealingPotion, HolySymbol, HolyWater, RationPack, Ring, Shield, Weapon,
     Scroll, ScrollOfMagicMissile,
 )
+from items import SpellComponent
 from party import Party
 from quests import QUEST_CATALOG, QuestJournal
 from spell import SPELL_LIBRARY
@@ -148,11 +149,13 @@ def _item_data(item):
         return {"type": "text", "value": item}
     item_type = type(item)
     if item_type not in (Equipment, Weapon, Armor, Shield, Ring, HealingPotion, HolySymbol,
-                         HolyWater, RationPack, Scroll, ScrollOfMagicMissile):
+                         HolyWater, RationPack, Scroll, ScrollOfMagicMissile, SpellComponent):
         raise SaveError(f"Item não suportado no salvamento: {type(item).__name__}")
     data = {"type": item_type.__name__, "name": item.name,
             "cost": item.cost, "weight": item.weight, "image_name": item.image_name}
-    if item_type is Weapon:
+    if item_type is SpellComponent:
+        data["component_id"] = item.component_id
+    elif item_type is Weapon:
         data.update(damage=item.damage, damage_type=item.damage_type, ranged=item.ranged,
                     finesse=item.finesse, magic_bonus=item.magic_bonus,
                     two_handed=item.two_handed)
@@ -191,6 +194,14 @@ def _item_from_data(data):
     name = _string(data["name"], "nome do item")
     cost = _number(data["cost"], "custo")
     weight = _number(data["weight"], "peso")
+    if kind == "SpellComponent":
+        try:
+            item = SpellComponent(_string(data["component_id"], "componente"))
+        except ValueError as exc:
+            raise SaveError(f"Componente inválido: {exc}") from exc
+        Equipment(name, cost, weight)
+        item.name, item.cost, item.weight = name, cost, weight
+        return _item_image_from_data(item, data)
     if kind == "Weapon":
         ranged, finesse = data["ranged"], data["finesse"]
         if type(ranged) is not bool or type(finesse) is not bool:

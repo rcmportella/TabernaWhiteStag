@@ -284,8 +284,7 @@ class Scroll(Equipment):
         """Check whether the contained spell is on the caster's class list."""
         from spell import SPELL_LIBRARY, SPELL_LISTS
 
-        if self.used or caster.char_class not in (
-                "Wizard", "Sorcerer", "Cleric", "Paladin"):
+        if self.used or caster.char_class not in SPELL_LISTS:
             return False
         if not any(
                 type(contained) is type(spell) and contained.name == spell.name
@@ -302,8 +301,10 @@ class Scroll(Equipment):
         caster: "Character",
         target=None,
         spell=None,
+        **options,
     ) -> str:
         from character import Character
+        from spell import DragonsBreath
 
         if self.used:
             raise ValueError(f"{self.name} has already been used")
@@ -333,17 +334,30 @@ class Scroll(Equipment):
             )
         if selected.range_ft == 0:
             target = caster
+        elif target is None and selected.requires_target:
+            raise ValueError(f"No target selected for {selected.name}")
         elif target is None:
             target = caster
 
         if selected.name == "Magic Missile" and target is caster:
             raise ValueError("Magic Missile requires an enemy target")
 
+        from items import describe_spell_materials, spell_materials
+
+        materials = spell_materials(caster.inventory, selected)
+        if materials is None:
+            raise ValueError(
+                f"Componente material necessário: {describe_spell_materials(selected)}"
+            )
         if hasattr(selected, "cast"):
-            result = selected.cast(caster, target)
+            if selected.concentration and not isinstance(selected, DragonsBreath):
+                caster.end_dragon_breath_concentration()
+            result = selected.cast(caster, target, **options)
         else:
             raise TypeError("Scroll spell must implement cast")
 
+        for item in materials:
+            caster.remove_item(item)
         self.used = True
         return result
 
@@ -385,6 +399,63 @@ class HolySymbol(Equipment):
         super().__init__(name, cost, weight)
         # Pode ser um amuleto, emblema, relicário, etc.
         self.is_holy_symbol = True
+
+
+def _same_inventory_item(first, second):
+    if type(first) is not type(second):
+        return False
+    if isinstance(first, str):
+        return first == second
+    if not isinstance(first, Equipment):
+        return first is second
+
+    ignored = {"image_name"}
+    if isinstance(first, Potion):
+        ignored.add("effect")
+    if isinstance(first, Scroll):
+        ignored.add("spells")
+    first_fields = {key: value for key, value in vars(first).items() if key not in ignored}
+    second_fields = {key: value for key, value in vars(second).items() if key not in ignored}
+    if first_fields != second_fields or first.image_name != second.image_name:
+        return False
+    if isinstance(first, Potion):
+        first_effect, second_effect = first.effect, second.effect
+        method = getattr(first_effect, "__func__", None)
+        if first_effect is not second_effect and not (
+            method is not None
+            and getattr(first_effect, "__self__", None) is first
+            and getattr(second_effect, "__self__", None) is second
+            and method is getattr(second_effect, "__func__", None)
+        ):
+            return False
+    if isinstance(first, Scroll):
+        return len(first.spells) == len(second.spells) and all(
+            type(a) is type(b) and vars(a) == vars(b)
+            for a, b in zip(first.spells, second.spells)
+        )
+    return True
+
+
+def group_inventory_items(inventory):
+    """Group interchangeable items while retaining one selectable instance."""
+    groups = []
+    for item in inventory:
+        for index, (representative, count) in enumerate(groups):
+            if _same_inventory_item(representative, item):
+                groups[index] = (representative, count + 1)
+                break
+        else:
+            groups.append((item, 1))
+    return groups
+
+
+def inventory_item_label(item, count):
+    label = str(item)
+    if isinstance(item, RationPack):
+        label += f" ({item.quantity} rações)"
+    if count > 1:
+        label += f" ({count})"
+    return label
 
 
 # A small selection of standard equipment; additional items can use the classes.

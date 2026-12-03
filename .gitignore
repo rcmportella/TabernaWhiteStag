@@ -18,6 +18,7 @@ test_*.py
 !test_travel_rations.py
 !test_blacksmith.py
 !test_spell_metadata.py
+!test_spell_components.py
 !test_combat_invisibility.py
 !test_character_creation.py
 *_test.py

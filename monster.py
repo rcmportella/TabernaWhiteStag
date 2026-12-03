@@ -283,6 +283,8 @@ class Monster(TemporaryEffectMixin):
         advantage = advantage or bool(self.conditions & Condition.INVISIBLE)
         disadvantage = disadvantage or bool(
             target.conditions & Condition.INVISIBLE
+        ) or target.has_effect_tag(
+            "attacks_against_disadvantage"
         )
         if advantage and not disadvantage:
             attack_roll = max(attack_roll, dice.d20(1, modifier))

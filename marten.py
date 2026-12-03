@@ -17,6 +17,7 @@ import pygame
 
 from dialog import Choice, Dialog, DialogNode
 from equipment import ring_of_protection, ring_of_protection_plus_two, ring_of_protection_plus_three, spellbook, writing_kit, enhanced_writing_kit, scroll_of_magic_missile, scroll_of_burning_hands
+from items import COMPONENT_FACTORIES
 from store import Store
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
@@ -61,7 +62,8 @@ def _enter_shop(dialog):
         title="Marten, o Cinta-Dourada",
         greeting="Compro e vendo itens mágicos!",
         subtitle="Pergaminhos, varinhas e outros itens mágicos.",
-        categories={"magical": ("Mercadorias", MARTEN_GOODS)},
+        categories={"magical": ("Mercadorias", MARTEN_GOODS),
+                    "components": ("Componentes", COMPONENT_FACTORIES),},
         background_path=BACKGROUND,
     )
     _set(dialog, Transition.replace(StoreScreen(host, store, tag="marten_shop")))

@@ -14,6 +14,7 @@ from equipment import (
     Armor, Equipment, HealingPotion, GreaterHealingPotion, SuperiorHealingPotion, SupremeHealingPotion, RationPack, Ring, Shield, Weapon,
     dagger, greataxe, ring_of_protection, rope,
 )
+from items import COMPONENT_FACTORIES
 
 RESOURCE_DIR = Path(__file__).resolve().parent / "Resources"
 
@@ -56,6 +57,7 @@ CATALOG = (
     ShopItem("Poção de cura suprema", SupremeHealingPotion, "backpack"),
     ShopItem("Rações (10)", RationPack, "backpack"),
     ShopItem("Corda", rope, "backpack"),
+    *(ShopItem(factory().name, factory, "backpack") for factory in COMPONENT_FACTORIES),
 )
 
 # The background has no weapon or shield spaces; those are drawn separately.

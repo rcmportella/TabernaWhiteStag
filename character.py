@@ -5,9 +5,10 @@ import dice
 from effects import Condition, TemporaryEffectMixin
 from equipment import (
     Armor, Equipment, HolySymbol, HolyWater, Potion, RationPack, Ring, Shield, Weapon,
-    Scroll, holy_symbol,
+    Scroll, group_inventory_items, holy_symbol, inventory_item_label,
 )
-from spell import SPELL_LIBRARY
+from items import describe_spell_materials, spell_materials
+from spell import DragonsBreath, SPELL_LIBRARY
 
 
 # Classes that can only have a specific alignment
@@ -546,6 +547,7 @@ class Character(TemporaryEffectMixin):
         """Muda para o estado de morte quando o HP chega a 0."""
         if self.is_dead:
             return
+        self.end_dragon_breath_concentration()
         self.dying = True
         self.stable = False
         self.death_successes = 0
@@ -557,6 +559,10 @@ class Character(TemporaryEffectMixin):
         """Take damage and return True if still alive"""
         if damage<=0:
             return self.current_hp > 0
+
+        if self.dragon_breath_target is not None:
+            if self.saving_throw("constitution") < max(10, damage // 2):
+                self.end_dragon_breath_concentration()
         
         # Temporary HP absorb damage first
         if self.temporary_hp > 0:
@@ -632,6 +638,7 @@ class Character(TemporaryEffectMixin):
 
     def _die(self):
         """Personagem morre."""
+        self.end_dragon_breath_concentration()
         self.dying = False
         self.stable = False
         self.current_hp = 0
@@ -913,28 +920,32 @@ class Character(TemporaryEffectMixin):
             return False
         if spell not in self.known_spells:
             return False
+        if spell_materials(self.inventory, spell) is None:
+            return False
         if (self.char_class in PREPARED_SPELL_LIMITS and spell.level > 0
                 and spell not in self.prepared_spells
                 and spell not in self.always_prepared_spells):
             return False
-        # Holy Symbol check for Clerics and Paladins
-        if self.char_class in ("Cleric", "Paladin"):
-            components = getattr(spell, 'components', ())
-            if 'M' in components and not self.has_holy_symbol():
-                return False  # Needs a holy symbol to cast material spells  
         spell_level = spell.level
         return self.spell_slots.get(spell_level, 0) > 0
         
-    def cast_spell(self, spell, target=None):
+    def cast_spell(self, spell, target=None, **options):
         """Cast a spell"""
+        materials = spell_materials(self.inventory, spell)
+        if materials is None:
+            return False, f"Componente material necessário: {describe_spell_materials(spell)}"
         if not self.can_cast_spell(spell):
             return False, "Cannot cast spell"
-            
-        # Use spell slot
-        self.spell_slots[spell.level] -= 1
-        
+        if spell.requires_target and target is None:
+            return False, f"No target selected for {spell.name}"
+
+        if spell.concentration and not isinstance(spell, DragonsBreath):
+            self.end_dragon_breath_concentration()
         # Execute spell effect
-        result = spell.cast(self, target)
+        result = spell.cast(self, target, **options)
+        for item in materials:
+            self.remove_item(item)
+        self.spell_slots[spell.level] -= 1
         return True, result
         
     def short_rest(self):
@@ -946,6 +957,7 @@ class Character(TemporaryEffectMixin):
         """Long rest to restore all HP and spell slots"""
         if self.is_dead:
             return
+        self.end_dragon_breath_concentration()
         self.clear_temporary_effects()
         self.current_hp = self.max_hp
         self._update_derived_stats()  # Restore spell slots
@@ -1063,8 +1075,8 @@ class Character(TemporaryEffectMixin):
             # Inventory
             if self.inventory:
                 sheet += f"\nINVENTORY ({len(self.inventory)} items):\n"
-                for item in self.inventory:
-                    sheet += f"  - {item}\n"
+                for item, count in group_inventory_items(self.inventory):
+                    sheet += f"  - {inventory_item_label(item, count)}\n"
             
             # Spells
             if self.known_spells:

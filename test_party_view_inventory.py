@@ -10,11 +10,12 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 
 from character import Character
-from equipment import HealingPotion, dagger, ring_of_protection
+from equipment import HealingPotion, RationPack, Scroll, dagger, ring_of_protection
 from party import Party
+from spell import MagicMissile, Shield
 from tavern import (
     BACKPACK_LIST, DETAILS_LINE_HEIGHT, LEVEL_UP_BUTTON, PARTY_ACTION, PARTY_TRANSFER,
-    TARGET_CONFIRM, TARGET_NEXT, PartyViewScreen,
+    TARGET_CONFIRM, TARGET_NEXT, PartyViewScreen, RecruitDetailsScreen,
 )
 
 
@@ -69,6 +70,91 @@ class PartyViewInventoryTests(unittest.TestCase):
         self.assertEqual(self.ally.current_hp, min(5, self.ally.max_hp))
         self.assertTrue(potion.used)
         self.assertNotIn(potion, self.hero.inventory)
+
+    def test_duplicates_are_grouped_and_using_one_updates_count(self):
+        first, second = HealingPotion(), HealingPotion()
+        self.hero.add_item(first)
+        self.hero.add_item(second)
+        self.hero.add_item("Corda")
+        self.assertEqual(self.screen.party_lines(), ["Potion of Healing (2)", "Corda"])
+        self.assertEqual(len(self.hero.inventory), 3)
+
+        self.hero.current_hp = 1
+        self.select_item(first)
+        self.screen._handle_backpack_click(PARTY_ACTION.center)
+        with patch("equipment.dice.d4", return_value=4):
+            self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+
+        self.assertEqual(self.screen.party_lines(), ["Potion of Healing", "Corda"])
+        self.assertIn(second, self.hero.inventory)
+        self.assertNotIn(first, self.hero.inventory)
+        self.select_item(second)
+        self.screen._handle_backpack_click(PARTY_TRANSFER.center)
+        self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+        self.assertIn(second, self.ally.inventory)
+        self.assertEqual(self.screen.party_lines(), ["Corda"])
+
+    def test_equipped_items_are_excluded_from_duplicate_count(self):
+        equipped, first, second = dagger(), dagger(), dagger()
+        for item in (equipped, first, second):
+            self.hero.add_item(item)
+        self.hero.equip(equipped)
+        self.assertEqual(self.screen.party_lines(), ["Dagger (2)"])
+        self.select_item(first)
+        self.screen._handle_backpack_click(PARTY_ACTION.center)
+        self.assertIs(self.hero.equipped_weapon, first)
+        self.assertEqual(self.screen.party_lines(), ["Dagger (2)"])
+
+    def test_items_with_different_state_or_content_remain_selectable(self):
+        full = RationPack()
+        partial = RationPack()
+        partial.quantity = 3
+        one = Scroll("Pergaminho", 5, 0, [MagicMissile()])
+        two = Scroll("Pergaminho", 5, 0, [Shield()])
+        for item in (full, partial, one, two):
+            self.hero.add_item(item)
+        rows = self.screen.backpack_rows()
+        self.assertEqual([label for _, label in rows],
+                         ["Rations (10) (10 rações)", "Rations (10) (3 rações)",
+                          "Pergaminho", "Pergaminho"])
+        self.select_item(two)
+        self.screen._handle_backpack_click(PARTY_TRANSFER.center)
+        self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+        self.assertIn(one, self.hero.inventory)
+        self.assertIn(two, self.ally.inventory)
+
+    def test_consuming_one_grouped_ration_pack_separates_its_state(self):
+        first, second = RationPack(), RationPack()
+        self.hero.add_item(first)
+        self.hero.add_item(second)
+        self.assertEqual(self.screen.party_lines(), ["Rations (10) (10 rações) (2)"])
+        self.select_item(first)
+        self.screen._handle_backpack_click(PARTY_ACTION.center)
+        self.screen._handle_backpack_click(TARGET_CONFIRM.center)
+        self.assertEqual(self.screen.party_lines(),
+                         ["Rations (10) (9 rações)", "Rations (10) (10 rações)"])
+        self.select_item(second)
+
+    def test_wrapped_group_can_be_selected_on_any_line(self):
+        name = "Um item de nome muito longo " * 3
+        self.hero.add_item(name)
+        self.hero.add_item(name)
+        rows = self.screen.backpack_rows()
+        self.assertGreater(len(rows), 1)
+        self.assertTrue(rows[-1][1].endswith("(2)"))
+        position = (BACKPACK_LIST.x + 20,
+                    BACKPACK_LIST.y + 8 + DETAILS_LINE_HEIGHT + 5)
+        self.screen._handle_backpack_click(position)
+        self.assertIs(self.screen.selected_item, name)
+
+    def test_recruit_and_character_sheet_group_duplicate_items(self):
+        self.hero.add_item("Corda")
+        self.hero.add_item("Corda")
+        details = RecruitDetailsScreen(self.context, (self.hero, "Aventureiro"))
+        self.assertEqual(details.detail_lines().count("  Corda (2)"), 1)
+        sheet = self.hero.get_character_sheet()
+        self.assertIn("  - Corda (2)\n", sheet)
+        self.assertEqual(sheet.count("  - Corda"), 1)
 
     def test_potion_can_be_used_on_self_without_changing_target(self):
         potion = HealingPotion()

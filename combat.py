@@ -14,9 +14,10 @@ import dice
 from character_creation import BUTTON, BUTTON_DISABLED, GOLD, TEXT
 from effects import Condition
 from equipment import Scroll
+from items import describe_spell_materials, spell_materials
 from party import Party
 from tilemap import TileMap
-from spell import SPELL_LIBRARY
+from spell import SPELL_LIBRARY, Spell
 
 # Ajuste do Grid para tiles de 96x96
 GRID_OFFSET_X = 50
@@ -25,7 +26,6 @@ TILE_SIZE = 96
 SPRITE_SIZE = 76 # Tamanho do sprite dentro do tile
 
 LOG_WIDTH = 280
-SPELL_PANEL_WIDTH = 220
 
 FEET_PER_TILE = 5
 MOVEMENT_SPEED_FEET = 30
@@ -44,6 +44,7 @@ class Combatant:
         self.y = 0
         self.has_moved = False
         self.has_acted = False
+        self.has_bonus_acted = False
         self.has_reacted = False
         self.move_left = MOVEMENT_TILES
         
@@ -80,6 +81,17 @@ class Combat:
         self.spell_selection_active = False
         self.selected_spell = None
         self.spell_buttons = []
+        self.pending_divine_smite_target = None
+        self.bonus_action_button = None
+        self.breath_action_button = None
+        self.breath_aiming = False
+        self.breath_choosing_type = False
+        self.breath_damage_type = None
+        self.breath_type_buttons = []
+        self.breath_area = Spell(
+            "Dragon's Breath", 2, "Transmutation",
+            area_shape="cone", area_size_ft=15,
+        )
 
         # Map scroll offsets — adjusted by arrow keys so large maps can be
         # panned. ``offset_x/y`` are the effective screen position of grid
@@ -204,7 +216,10 @@ class Combat:
             c.entity.advance_ability_cooldowns()
         c.has_moved = False
         c.has_acted = False
+        c.has_bonus_acted = False
         c.has_reacted = False
+        self.pending_divine_smite_target = None
+        self.breath_aiming = False
         # Per-entity speed: if the entity has a ``speed`` attribute (in feet),
         # use it; otherwise default to 30 ft (6 tiles at 5 ft/tile).
         entity_speed = getattr(c.entity, 'speed', MOVEMENT_SPEED_FEET)
@@ -413,6 +428,9 @@ class Combat:
                 disadvantage=(
                     bool(weapon and weapon.ranged)
                     or bool(target.entity.conditions & Condition.INVISIBLE)
+                    or target.entity.has_effect_tag(
+                        "attacks_against_disadvantage"
+                    )
                 ),
             )
             if hit:
@@ -513,7 +531,36 @@ class Combat:
                 return "exit"
             return None
 
+        if self.breath_aiming:
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                self.breath_aiming = False
+                self._spell_area_preview.clear()
+            elif event.type == pygame.MOUSEMOTION:
+                cell = self.get_grid_cell(event.pos)
+                self._spell_area_preview = (
+                    self.spell_area_cells(self.breath_area, *cell) if cell else set()
+                )
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                cell = self.get_grid_cell(event.pos)
+                if cell is None:
+                    self.log.append("Escolha uma direção no mapa.")
+                else:
+                    self._exhale_dragons_breath(*cell)
+            return None
+
         if self.spell_selection_active:
+            if self.breath_choosing_type:
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.breath_choosing_type = False
+                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    for damage_type, rect in self.breath_type_buttons:
+                        if rect.collidepoint(event.pos):
+                            self.breath_damage_type = damage_type
+                            self.selected_spell = SPELL_LIBRARY["dragons_breath"]
+                            self.breath_choosing_type = False
+                            self.log.append("Escolha um aliado para Dragon's Breath.")
+                            break
+                return None
             if event.type == pygame.MOUSEMOTION and self.selected_spell:
                 cell = self.get_grid_cell(event.pos)
                 self._spell_area_preview = (
@@ -526,6 +573,16 @@ class Combat:
                 # First check if spell button was clicked
                 for spell, button_rect in self.spell_buttons:
                     if button_rect.collidepoint(event.pos):
+                        if spell is SPELL_LIBRARY["dragons_breath"]:
+                            self.breath_choosing_type = True
+                            self.selected_spell = None
+                            self.breath_type_buttons = [
+                                (damage_type, pygame.Rect(
+                                    self.log_x + 10, 90 + index * 35,
+                                    LOG_WIDTH - 20, 30))
+                                for index, damage_type in enumerate(spell.DAMAGE_TYPES)
+                            ]
+                            return None
                         self.selected_spell = spell
                         self._spell_area_preview.clear()
                         self.log.append(f"Escolha um alvo para {spell.name} (ou clique em ESC para cancelar).")
@@ -554,7 +611,7 @@ class Combat:
                     return None
                 else:
                     # Clicked outside spell panel to cancel
-                    if event.pos[0] > SPELL_PANEL_WIDTH:
+                    if event.pos[0] < self.log_x:
                         self._cancel_spell_selection()
                         return None
                         
@@ -580,6 +637,21 @@ class Combat:
                 # Verifica clique no botão de terminar turno
                 if self.end_turn_button.collidepoint(event.pos):
                     self._end_player_turn()
+                    return None
+
+                if (self.breath_action_button is not None
+                        and self.breath_action_button.collidepoint(event.pos)
+                        and not self.current_combatant.has_acted
+                        and self.current_combatant.entity.has_temporary_effect("dragons_breath")):
+                    self.breath_aiming = True
+                    self.log.append("Escolha a direção do sopro (ESC cancela).")
+                    return None
+
+                if (
+                    self.bonus_action_button is not None
+                    and self.bonus_action_button.collidepoint(event.pos)
+                ):
+                    self._use_divine_smite()
                     return None
                 
                 # Verifica clique no botão de castear magia
@@ -635,6 +707,7 @@ class Combat:
     def _player_attack(self, target_combatant):
         player = self.current_combatant
         target = target_combatant
+        player.entity.remove_temporary_effect("dragons_breath")
 
         advantage = target.entity.consume_effect_tag("advantage_on_next_attack")
         weapon = player.entity.equipped_weapon
@@ -649,6 +722,7 @@ class Combat:
             disadvantage=(
                 ranged_at_close_range
                 or bool(target.entity.conditions & Condition.INVISIBLE)
+                or target.entity.has_effect_tag("attacks_against_disadvantage")
             ),
         )
         self._end_invisibility(player.entity)
@@ -656,17 +730,40 @@ class Combat:
         if hit:
             target.entity.take_damage(dmg)
             self.log.append(f"{player.entity.name} acerta {target.entity.name} com {attack_roll} (Dano: {dmg}).")
-        if not target.entity.is_alive():
-            if not target.is_player:
-                self.log.append(f"{target.entity.name} caiu!")
-            elif target.entity.is_dead:
-                self.log.append(f"{target.entity.name} morreu!")
-            else:
-                self.log.append(f"{target.entity.name} caiu e está morrendo!")
+            if target.entity.is_alive():
+                self.pending_divine_smite_target = target
+            if not target.entity.is_alive():
+                if not target.is_player:
+                    self.log.append(f"{target.entity.name} caiu!")
+                elif target.entity.is_dead:
+                    self.log.append(f"{target.entity.name} morreu!")
+                else:
+                    self.log.append(f"{target.entity.name} caiu e está morrendo!")
         else:
             self.log.append(f"{player.entity.name} erra {target.entity.name} com {attack_roll}.")
-            
+
         player.has_acted = True
+
+    def _use_divine_smite(self):
+        player = self.current_combatant.entity
+        target_combatant = self.pending_divine_smite_target
+        spell = SPELL_LIBRARY["divine_smite"]
+        if self.current_combatant.has_bonus_acted:
+            self.log.append("Você já usou sua ação bônus neste turno.")
+            return
+        if target_combatant is None or not player.can_cast_spell(spell):
+            self.log.append("Divine Smite não está disponível.")
+            return
+
+        success, result = player.cast_spell(spell, target_combatant.entity)
+        if not success:
+            self.log.append(f"Falha ao lançar {spell.name}: {result}")
+            return
+        self.current_combatant.has_bonus_acted = True
+        self.pending_divine_smite_target = None
+        self.log.append(f"{player.name} usa {spell.name}: {result}")
+        if not target_combatant.entity.is_alive() and not target_combatant.is_player:
+            self.log.append(f"{target_combatant.entity.name} caiu!")
 
     def _get_castable_spells(self):
         """Get list of spells the current player can cast.
@@ -679,7 +776,10 @@ class Combat:
         
         # Add prepared spells (level 0 or with available slots)
         for spell in player.prepared_spells:
-            if spell.level == 0 or player.spell_slots.get(spell.level, 0) > 0:
+            if (
+                spell.casting_time != "1 bonus action"
+                and (spell.level == 0 or player.spell_slots.get(spell.level, 0) > 0)
+            ):
                 castable.append(spell)
         
         # Add cantrips from known_spells that aren't already listed
@@ -702,7 +802,10 @@ class Combat:
             for item in player.inventory:
                 if isinstance(item, Scroll):
                     for spell in item.spells:
-                        if not item.can_cast_spell(player, spell):
+                        if (
+                            spell.casting_time == "1 bonus action"
+                            or not item.can_cast_spell(player, spell)
+                        ):
                             continue
                         library_spell = next(
                             (
@@ -727,7 +830,7 @@ class Combat:
         beneficial_names = [
             'cure', 'heal', 'bless', 'shield', 'mage armor', 'heroism',
             'shield of faith', 'lay on hands', 'guidance', 'prestidigitation',
-            'light', 'mending', 'resistance'
+            'light', 'mending', 'resistance', 'aid', "dragon's breath"
         ]
         spell_name_lower = spell.name.lower()
         
@@ -824,10 +927,10 @@ class Combat:
         self.spell_selection_active = True
         self.spell_buttons = []
         
-        spell_panel_x = 10
-        spell_panel_y = 70
+        spell_panel_x = self.log_x + 10
+        spell_panel_y = 90
         button_height = 30
-        button_width = SPELL_PANEL_WIDTH - 20
+        button_width = LOG_WIDTH - 20
         
         for i, spell in enumerate(spells):
             slot_info = f" (cantrip)" if spell.level == 0 else f" (slot {self.current_combatant.entity.spell_slots.get(spell.level, 0)})"
@@ -850,6 +953,11 @@ class Combat:
         """
         player = self.current_combatant.entity
         target = target_combatant.entity
+        if spell.casting_time == "1 bonus action":
+            self.log.append(
+                "Essa magia deve ser usada pela ação bônus após um acerto."
+            )
+            return
         scroll = self._find_scroll_for_spell(spell)
         if scroll is not None and self._has_adjacent_enemy():
             self.log.append("Você não pode usar um pergaminho com inimigos adjacentes.")
@@ -870,7 +978,11 @@ class Combat:
             else:
                 self.log.append(f"{target.name} já está caído.")
             return
-        
+
+        if spell_materials(player.inventory, spell) is None:
+            self.log.append(f"Componente material necessário: {describe_spell_materials(spell)}")
+            return
+
         # Scrolls bypass known/prepared spell and spell-slot restrictions.
         if scroll is not None:
             pass
@@ -898,22 +1010,33 @@ class Combat:
             self.log.append(f"Alvo fora do alcance da magia ({distance} tiles > {spell_range_tiles} tiles).")
             return
         
+        options = {}
+        if spell is SPELL_LIBRARY["dragons_breath"]:
+            if self.breath_damage_type not in spell.DAMAGE_TYPES:
+                self.log.append("Escolha o tipo de dano de Dragon's Breath.")
+                return
+            options["damage_type"] = self.breath_damage_type
+        previous_breath = player.active_effects.get("dragons_breath")
         if scroll is not None:
             try:
-                result_msg = scroll.use(player, target, spell)
+                result_msg = scroll.use(player, target, spell, **options)
             except (TypeError, ValueError) as exc:
                 self.log.append(f"Falha ao usar {scroll.name}: {exc}")
                 return
             success = True
             player.remove_item(scroll)
         else:
-            success, result_msg = player.cast_spell(spell, target)
+            success, result_msg = player.cast_spell(spell, target, **options)
         if success:
+            if (previous_breath is not None
+                    and player.active_effects.get("dragons_breath") is previous_breath):
+                player.remove_temporary_effect("dragons_breath")
             self._end_invisibility(player)
             self.log.append(f"{player.name} lança {spell.name}: {result_msg}")
             self.current_combatant.has_acted = True
             self.spell_selection_active = False
             self.selected_spell = None
+            self.breath_damage_type = None
             self._spell_area_preview.clear()
         else:
             self.log.append(f"Falha ao lançar {spell.name}: {result_msg}")
@@ -1003,8 +1126,22 @@ class Combat:
             if combatant.entity.is_alive()
             and (combatant.x, combatant.y) in cells
         ]
-        success, result_msg = player.cast_spell(spell, targets)
+        previous_breath = player.active_effects.get("dragons_breath")
+        scroll = self._find_scroll_for_spell(spell)
+        if scroll is not None:
+            try:
+                result_msg = scroll.use(player, targets, spell)
+            except (TypeError, ValueError) as exc:
+                self.log.append(f"Falha ao usar {scroll.name}: {exc}")
+                return None
+            player.remove_item(scroll)
+            success = True
+        else:
+            success, result_msg = player.cast_spell(spell, targets)
         if success:
+            if (previous_breath is not None
+                    and player.active_effects.get("dragons_breath") is previous_breath):
+                player.remove_temporary_effect("dragons_breath")
             self._end_invisibility(player)
             self.log.append(f"{player.name} lança {spell.name}: {result_msg}")
             self.current_combatant.has_acted = True
@@ -1015,9 +1152,40 @@ class Combat:
             self.log.append(f"Falha ao lançar {spell.name}: {result_msg}")
         return None
 
+    def _exhale_dragons_breath(self, target_x, target_y):
+        source = self.current_combatant.entity
+        if (self.current_combatant.has_acted
+                or not source.has_temporary_effect("dragons_breath")):
+            self.log.append("O sopro não está disponível.")
+            self.breath_aiming = False
+            self._spell_area_preview.clear()
+            return
+        cells = self.spell_area_cells(self.breath_area, target_x, target_y)
+        if not cells:
+            self.log.append("Escolha uma direção válida para o cone.")
+            return
+        targets = [
+            c.entity for c in self.combatants
+            if c.entity.is_alive() and (c.x, c.y) in cells
+        ]
+        result = SPELL_LIBRARY["dragons_breath"].exhale(source, targets)
+        self._end_invisibility(source)
+        self.log.append(f"{source.name} exala: {result}")
+        self.current_combatant.has_acted = True
+        self.breath_aiming = False
+        self._spell_area_preview.clear()
+
     def _can_cast_selected_spell(self, spell):
         player = self.current_combatant.entity
-        if spell.level == 0:
+        if spell_materials(player.inventory, spell) is None:
+            self.log.append(f"Componente material necessário: {describe_spell_materials(spell)}")
+            return False
+        scroll = self._find_scroll_for_spell(spell)
+        if scroll is not None:
+            if self._has_adjacent_enemy():
+                self.log.append("Você não pode usar um pergaminho com inimigos adjacentes.")
+                return False
+        elif spell.level == 0:
             if spell not in player.known_spells:
                 self.log.append("Você não conhece essa magia!")
                 return False
@@ -1031,6 +1199,8 @@ class Combat:
         self.spell_selection_active = False
         self.selected_spell = None
         self.spell_buttons = []
+        self.breath_choosing_type = False
+        self.breath_damage_type = None
         self._spell_area_preview.clear()
 
     @staticmethod
@@ -1066,6 +1236,51 @@ class Combat:
                 )
                 self.window.blit(zone_surface, rect)
                 pygame.draw.rect(self.window, color, rect, 2)
+
+    def _wrap_log_message(self, message, max_width):
+        lines = []
+        for paragraph in message.split("\n"):
+            line = ""
+            words = paragraph.split()
+            for word in words:
+                candidate = f"{line} {word}" if line else word
+                if self.small_font.size(candidate)[0] <= max_width:
+                    line = candidate
+                    continue
+                if line:
+                    if line or not words:
+                        lines.append(line)
+                    line = ""
+                while word and self.small_font.size(word)[0] > max_width:
+                    length = 1
+                    while (length < len(word)
+                           and self.small_font.size(word[:length + 1])[0] <= max_width):
+                        length += 1
+                    lines.append(word[:length])
+                    word = word[length:]
+                line = word
+            lines.append(line)
+        return lines
+
+    def _draw_combat_log(self, log_rect):
+        pygame.draw.rect(self.window, (20, 20, 30), log_rect)
+        pygame.draw.rect(self.window, GOLD, log_rect, 2)
+
+        line_height = 22
+        available_height = log_rect.height - 20
+        line_count = max(
+            0, (available_height - self.small_font.get_height()) // line_height + 1
+        )
+        lines = []
+        for message in reversed(self.log):
+            if len(lines) >= line_count:
+                break
+            lines[0:0] = self._wrap_log_message(message, log_rect.width - 20)
+        if line_count:
+            for index, line in enumerate(lines[-line_count:]):
+                text = self.small_font.render(line, True, TEXT)
+                self.window.blit(
+                    text, (log_rect.x + 10, log_rect.y + 10 + index * line_height))
 
     def draw(self):
         self.window.blit(self.background, (0, 0))
@@ -1196,10 +1411,24 @@ class Combat:
 
         # Botão Terminar Turno
         if self.state == "player_turn":
+            self.bonus_action_button = None
+            self.breath_action_button = None
             pygame.draw.rect(self.window, BUTTON, self.end_turn_button, border_radius=6)
             pygame.draw.rect(self.window, GOLD, self.end_turn_button, 2, border_radius=6)
             btn_text = self.small_font.render("Terminar Turno (Espaço)", True, TEXT)
             self.window.blit(btn_text, btn_text.get_rect(center=self.end_turn_button.center))
+
+            if (self.current_combatant.entity.has_temporary_effect("dragons_breath")
+                    and not self.current_combatant.has_acted):
+                self.breath_action_button = pygame.Rect(
+                    self.log_x + 155, self.screen_h - 60, 125, 40)
+                pygame.draw.rect(
+                    self.window, BUTTON, self.breath_action_button, border_radius=6)
+                pygame.draw.rect(
+                    self.window, GOLD, self.breath_action_button, 2, border_radius=6)
+                btn_text = self.small_font.render("Exalar sopro", True, TEXT)
+                self.window.blit(
+                    btn_text, btn_text.get_rect(center=self.breath_action_button.center))
             
             # Spell button
             if self.current_combatant.entity.prepared_spells:
@@ -1211,45 +1440,89 @@ class Combat:
                 btn_text = self.small_font.render("Magia (S)", True, TEXT)
                 self.window.blit(btn_text, btn_text.get_rect(center=self.spell_button.center))
 
-        # Desenha painel de seleção de magias
-        if self.spell_selection_active:
-            # Semi-transparent overlay
-            overlay = pygame.Surface((SPELL_PANEL_WIDTH, self.screen_h), pygame.SRCALPHA)
-            overlay.fill((30, 30, 40, 220))
-            self.window.blit(overlay, (0, 0))
-            
-            # Title
-            title = self.small_font.render("Selecione uma Magia:", True, GOLD)
-            self.window.blit(title, (10, 10))
-            
-            # Spell buttons
-            for spell, button_rect in self.spell_buttons:
-                slot_text = "cantrip" if spell.level == 0 else f"slot {self.current_combatant.entity.spell_slots.get(spell.level, 0)}"
-                btn_color = BUTTON if not self.selected_spell or self.selected_spell != spell else (100, 150, 255)
-                pygame.draw.rect(self.window, btn_color, button_rect, border_radius=4)
-                pygame.draw.rect(self.window, GOLD, button_rect, 2, border_radius=4)
-                spell_text = self.small_font.render(f"{spell.name} ({slot_text})", True, TEXT)
-                text_rect = spell_text.get_rect(center=button_rect.center)
-                self.window.blit(spell_text, text_rect)
-            
-            # Instructions
-            if not self.selected_spell:
-                instr = self.small_font.render("ESC para cancelar", True, (150, 150, 150))
-                self.window.blit(instr, (10, self.screen_h - 30))
-            else:
-                instr = self.small_font.render("Escolha um alvo (ESC voltar)", True, (150, 200, 150))
-                self.window.blit(instr, (10, self.screen_h - 30))
+            can_smite = (
+                self.pending_divine_smite_target is not None
+                and not self.current_combatant.has_bonus_acted
+                and self.current_combatant.entity.can_cast_spell(
+                    SPELL_LIBRARY["divine_smite"]
+                )
+            )
+            if can_smite:
+                self.bonus_action_button = pygame.Rect(
+                    self.log_x, self.screen_h - 160, 190, 40)
+                pygame.draw.rect(
+                    self.window, BUTTON, self.bonus_action_button,
+                    border_radius=6,
+                )
+                pygame.draw.rect(
+                    self.window, GOLD, self.bonus_action_button, 2,
+                    border_radius=6,
+                )
+                btn_text = self.small_font.render(
+                    "Divine Smite (Bônus)", True, TEXT)
+                self.window.blit(
+                    btn_text,
+                    btn_text.get_rect(center=self.bonus_action_button.center),
+                )
 
         # Log de Combate
         log_rect = pygame.Rect(self.log_x, 70, LOG_WIDTH, self.screen_h - 150)
-        pygame.draw.rect(self.window, (20, 20, 30), log_rect)
-        pygame.draw.rect(self.window, GOLD, log_rect, 2)
-        
-        y_offset = log_rect.y + 10
-        for msg in self.log[-25:]:
-            text = self.small_font.render(msg, True, TEXT)
-            self.window.blit(text, (log_rect.x + 10, y_offset))
-            y_offset += 22
+        self._draw_combat_log(log_rect)
+
+        # Desenha o seletor de magias sobre o log, sem cobrir o mapa de combate.
+        if self.spell_selection_active:
+            overlay = pygame.Surface(log_rect.size, pygame.SRCALPHA)
+            overlay.fill((30, 30, 40, 235))
+            self.window.blit(overlay, log_rect)
+
+            title_text = (
+                "Escolha o tipo de dano:" if self.breath_choosing_type
+                else "Selecione uma Magia:"
+            )
+            title = self.small_font.render(title_text, True, GOLD)
+            self.window.blit(title, (log_rect.x + 10, log_rect.y + 8))
+
+            for damage_type, button_rect in (
+                    self.breath_type_buttons if self.breath_choosing_type else ()):
+                labels = {
+                    "acid": "Ácido", "cold": "Frio", "fire": "Fogo",
+                    "lightning": "Elétrico", "poison": "Veneno",
+                }
+                pygame.draw.rect(self.window, BUTTON, button_rect, border_radius=4)
+                pygame.draw.rect(self.window, GOLD, button_rect, 2, border_radius=4)
+                text = self.small_font.render(labels[damage_type], True, TEXT)
+                self.window.blit(text, text.get_rect(center=button_rect.center))
+
+            for spell, button_rect in (
+                    () if self.breath_choosing_type else self.spell_buttons):
+                slot_text = (
+                    "cantrip"
+                    if spell.level == 0
+                    else f"slot {self.current_combatant.entity.spell_slots.get(spell.level, 0)}"
+                )
+                btn_color = (
+                    BUTTON
+                    if not self.selected_spell or self.selected_spell != spell
+                    else (100, 150, 255)
+                )
+                pygame.draw.rect(
+                    self.window, btn_color, button_rect, border_radius=4)
+                pygame.draw.rect(
+                    self.window, GOLD, button_rect, 2, border_radius=4)
+                spell_text = self.small_font.render(
+                    f"{spell.name} ({slot_text})", True, TEXT)
+                self.window.blit(
+                    spell_text, spell_text.get_rect(center=button_rect.center))
+
+            instruction = (
+                "ESC para cancelar"
+                if not self.selected_spell
+                else "Escolha um alvo (ESC voltar)"
+            )
+            color = (150, 150, 150) if not self.selected_spell else (150, 200, 150)
+            instr = self.small_font.render(instruction, True, color)
+            self.window.blit(
+                instr, (log_rect.x + 10, log_rect.bottom - 25))
 
         # Tela de Fim
         if self.state in ("victory", "defeat"):

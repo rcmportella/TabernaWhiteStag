@@ -30,7 +30,9 @@ from character_creation import (
     ABILITY_LABELS, BUTTON, BUTTON_DISABLED, CLASSES, GOLD, TEXT,
 )
 from dialog import Dialog, Choice, rumor_choice, DialogNode
-from equipment import RationPack, Ring, Armor, Shield, Weapon
+from equipment import (
+    RationPack, Ring, Armor, Shield, Weapon, group_inventory_items, inventory_item_label,
+)
 from guluvia import register_dialog
 from quests import QuestStatus
 from screens import Screen, Transition, NONE
@@ -548,6 +550,7 @@ class RecruitDetailsScreen(Screen):
         super().__init__(ctx)
         self.recruit, self.label = entry
         self.scroll = 0
+        self.message = ""
         self.font = pygame.font.Font(None, 30)
         self.small_font = pygame.font.Font(None, 25)
         self.title_font = pygame.font.Font(None, 48)
@@ -561,7 +564,8 @@ class RecruitDetailsScreen(Screen):
             f"  Escudo: {recruit.equipped_shield or 'Nenhum'}",
             "Inventário:",
         ]
-        lines.extend(f"  {item}" for item in recruit.inventory)
+        lines.extend(f"  {inventory_item_label(item, count)}"
+                     for item, count in group_inventory_items(recruit.inventory))
         if not recruit.inventory:
             lines.append("  Vazio")
         lines.append("Magias conhecidas:")
@@ -706,10 +710,8 @@ class PartyViewScreen(Screen):
         items = [item for item in character.inventory
                  if not any(item is e for e in equipped)]
         rows = []
-        for item in items:
-            label = str(item)
-            if isinstance(item, RationPack):
-                label += f" ({item.quantity} rações)"
+        for item, count in group_inventory_items(items):
+            label = inventory_item_label(item, count)
             rows.extend((item, part) for part in (wrap(label, 48) or [""]))
         return rows
 

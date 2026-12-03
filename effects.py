@@ -26,6 +26,15 @@ class TemporaryEffectMixin:
 
     def _init_temporary_effects(self):
         self.active_effects = {}
+        self.dragon_breath_target = None
+
+    def end_dragon_breath_concentration(self):
+        target = self.dragon_breath_target
+        if target is not None:
+            self.dragon_breath_target = None
+            effect = target.active_effects.get("dragons_breath")
+            if effect and effect.get("caster") is self:
+                target.remove_temporary_effect("dragons_breath")
 
     @staticmethod
     def _condition_from_name(condition):
@@ -41,6 +50,10 @@ class TemporaryEffectMixin:
         condition = self._condition_from_name(condition)
         if condition is Condition.FRIGHTENED and self.has_effect_tag("fear_immunity"):
             return False
+        if condition & (Condition.INCAPACITATED | Condition.UNCONSCIOUS |
+                        Condition.PARALYZED | Condition.STUNNED |
+                        Condition.PETRIFIED | Condition.DEAD):
+            self.end_dragon_breath_concentration()
         if duration_rounds is None:
             self.conditions |= condition
         else:
@@ -68,6 +81,11 @@ class TemporaryEffectMixin:
         parsed_conditions = tuple(
             self._condition_from_name(condition) for condition in conditions
         )
+        if any(condition & (Condition.INCAPACITATED | Condition.UNCONSCIOUS |
+                            Condition.PARALYZED | Condition.STUNNED |
+                            Condition.PETRIFIED | Condition.DEAD)
+               for condition in parsed_conditions):
+            self.end_dragon_breath_concentration()
         modifiers = dict(modifiers or {})
         if any(type(value) is not int for value in modifiers.values()):
             raise ValueError("Effect modifiers must be integers")
@@ -96,6 +114,10 @@ class TemporaryEffectMixin:
         effect = self.active_effects.pop(name, None)
         if effect is None:
             return None
+        if name == "dragons_breath":
+            caster = effect.get("caster")
+            if caster is not None and caster.dragon_breath_target is self:
+                caster.dragon_breath_target = None
         self.conditions &= ~effect["added_conditions"]
         granted = effect["temporary_hp_granted"]
         if granted:

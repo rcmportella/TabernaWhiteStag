@@ -75,9 +75,17 @@ ao administrar poções.
 As magias cadastradas expõem `ritual` (booleano), `components` (tupla com
 `"V"`, `"S"` e/ou `"M"`) e `material_component` (descrição do material ou
 `None`). Esses dados seguem o SRD 5.2.1; "Cure Light Wounds" usa os componentes
-de "Cure Wounds". São apenas metadados: o lançamento ainda não verifica
-componentes nem implementa o tempo ou a economia de espaços de rituais.
+de "Cure Wounds". Magias com componente material exigem os ingredientes na
+mochila do conjurador, inclusive quando lançadas por pergaminho. Cada lançamento
+consome os ingredientes; quando há alternativas, usa-se uma disponível.
+Componentes podem ser comprados ao equipar o personagem ou na loja de Edrick.
+O tempo e a economia de espaços de rituais ainda não são implementados.
 Os demais efeitos e atributos existentes não foram convertidos para 5.2.1.
+
+Dragon's Breath permite escolher o elemento ao tocar um aliado ou a si mesmo.
+O alvo pode usar sua próxima ação para exalar uma única vez num cone de 15 pés;
+um teste de Destreza reduz o dano à metade. O efeito dura até um minuto e
+depende da concentração do conjurador.
 
 Magos, clérigos, feiticeiros, paladinos e patrulheiros têm limites de magias
 preparadas por nível de personagem conforme o SRD 5.2.1. Truques não ocupam
@@ -157,7 +165,10 @@ inclui o herói e tem no máximo seis integrantes.
 Clique no retrato no canto inferior esquerdo da taverna, de Guluvia ou da loja
 para consultar a ficha do herói. Use Equipamentos para ver os itens equipados
 e a mochila, que lista os itens não equipados. Clique em um item da mochila
-para equipá-lo ou usá-lo; anéis permitem escolher o lado. Equipar uma arma de
+para equipá-lo ou usá-lo; itens iguais aparecem em uma linha com a quantidade
+entre parênteses, e cada ação afeta uma unidade. Itens com estados diferentes,
+como pacotes de rações parcialmente usados, permanecem separados.
+Anéis permitem escolher o lado. Equipar uma arma de
 duas mãos ou um escudo desequipa o equipamento incompatível. Para consumíveis,
 escolha o integrante que receberá o efeito. Cada uso de rações consome uma
 unidade, sem outros efeitos de alimentação por enquanto; o pacote desaparece

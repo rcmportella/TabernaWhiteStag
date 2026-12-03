@@ -66,7 +66,9 @@ def _enter_shop(dialog):
         title="Edrick, o Compra-Tudo",
         greeting="Tenho tudo o que um aventureiro precisa para sobreviver!",
         subtitle="Tochas, cordas, ferramentas e lanternas — o básico bem feito.",
-        categories={"general": ("Mercadorias", EDRICK_GOODS)},
+        categories={
+            "general": ("Mercadorias", EDRICK_GOODS),
+        },
         background_path=BACKGROUND,
     )
     _set(dialog, Transition.replace(StoreScreen(host, store, tag="edrick_shop")))
