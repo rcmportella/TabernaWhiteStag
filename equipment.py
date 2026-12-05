@@ -17,6 +17,15 @@ if TYPE_CHECKING:
 
 ITEMS_DIR = Path(__file__).resolve().parent / "Resources" / "Items"
 
+RANGED_WEAPON_RANGES = {
+    "light crossbow": (80, 320),
+    "shortbow": (80, 320),
+    "sling": (30, 120),
+    "hand crossbow": (30, 120),
+    "heavy crossbow": (100, 400),
+    "longbow": (150, 600),
+}
+
 
 class Equipment:
     image_name: str | None = None
@@ -53,7 +62,8 @@ class Weapon(Equipment):
         damage_type: str, *, ranged: bool = False, finesse: bool = False,
         magic_bonus: int = 0, two_handed: bool = False, thrown: bool = False,
         light: bool = False, versatile: bool = False, martial: bool = False,
-        heavy: bool = False, reach: bool = False
+        heavy: bool = False, reach: bool = False,
+        range_ft: int | None = None, long_range_ft: int | None = None,
     ):
         super().__init__(name, cost, weight)
         if not re.fullmatch(r"[1-9]\d*d[1-9]\d*(?:[+-]\d+)?", damage):
@@ -76,6 +86,15 @@ class Weapon(Equipment):
             raise TypeError("heavy must be a boolean")
         if type(reach) is not bool:
             raise TypeError("reach must be a boolean")
+        default_range, default_long_range = (
+            RANGED_WEAPON_RANGES.get(name.casefold(), (80, 320))
+            if ranged else (5, 5)
+        )
+        range_ft = default_range if range_ft is None else range_ft
+        long_range_ft = default_long_range if long_range_ft is None else long_range_ft
+        if (type(range_ft) is not int or type(long_range_ft) is not int
+                or range_ft <= 0 or long_range_ft < range_ft):
+            raise ValueError("Weapon ranges must be positive integers in ascending order")
         self.damage = damage
         self.damage_type = damage_type
         self.ranged = ranged
@@ -88,6 +107,8 @@ class Weapon(Equipment):
         self.martial = martial
         self.heavy = heavy
         self.reach = reach
+        self.range_ft = range_ft
+        self.long_range_ft = long_range_ft
 
 
 class Armor(Equipment):

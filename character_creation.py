@@ -31,6 +31,7 @@ GENDERS = (("Masculino", "M"), ("Feminino", "F"))
 # (label shown, class used by the Character rules)
 CLASSES = (
     ("Guerreiro", "Fighter"),
+    ("Bárbaro", "Barbarian"),
     ("Paladino", "Paladin"),
     ("Clérigo", "Cleric"),
     ("Mago", "Wizard"),

@@ -7,7 +7,8 @@ modals naturally overlay). Only the top screen receives events each frame.
 Screens signal intent by returning a ``Transition`` from ``handle_event`` (or
 by calling ``manager.push/replace/pop`` directly). The manager applies the
 transition at the end of the event loop, so screens never mutate the stack
-themselves.
+themselves. Synchronous subroutines can request a deferred transition through
+``ScreenManager.request_transition``.
 
 Replacing the old scattered ``if self.X is not None: ... elif self.Y ...``
 chain in ``Tavern`` with this single stack is the whole point of the refactor.
@@ -117,6 +118,7 @@ class ScreenManager:
         self.stack: list[Screen] = []
         self.clock = pygame.time.Clock()
         self.running = True
+        self._pending_transition: Optional[Transition] = None
 
     @property
     def top(self) -> Optional[Screen]:
@@ -145,6 +147,17 @@ class ScreenManager:
 
     def quit(self) -> None:
         self.running = False
+
+    def request_transition(self, transition: Transition) -> None:
+        """Apply a transition after the current screen callback returns."""
+        if self._pending_transition is not None:
+            raise RuntimeError("Já existe uma transição de tela pendente")
+        self._pending_transition = transition
+
+    def _take_pending_transition(self) -> Optional[Transition]:
+        transition = self._pending_transition
+        self._pending_transition = None
+        return transition
 
     def _apply(self, t: Transition) -> None:
         if t.kind == "none":
@@ -196,6 +209,11 @@ class ScreenManager:
         self.stack.append(root)
         root.on_enter()
         while self.running and self.stack:
+            pending = self._take_pending_transition()
+            if pending is not None:
+                self._apply(pending)
+                if not self.running or not self.stack:
+                    break
             dt = self.clock.tick(60) / 1000.0
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -205,6 +223,9 @@ class ScreenManager:
                 if top is None:
                     break
                 result = top.handle_event(event)
+                pending = self._take_pending_transition()
+                if pending is not None:
+                    result = pending
                 transitions = result if isinstance(result, list) else [result]
                 for t in transitions:
                     if t.kind != "none":
@@ -215,6 +236,11 @@ class ScreenManager:
                     break
             if self.top is not None:
                 self.top.update(dt)
+            pending = self._take_pending_transition()
+            if pending is not None:
+                self._apply(pending)
+                if not self.running or not self.stack:
+                    break
             # Bottom-to-top so modals overlay whatever is underneath.
             for screen in self.stack:
                 screen.draw(self.window)

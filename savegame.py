@@ -158,7 +158,8 @@ def _item_data(item):
     elif item_type is Weapon:
         data.update(damage=item.damage, damage_type=item.damage_type, ranged=item.ranged,
                     finesse=item.finesse, magic_bonus=item.magic_bonus,
-                    two_handed=item.two_handed)
+                    two_handed=item.two_handed, range_ft=item.range_ft,
+                    long_range_ft=item.long_range_ft)
         data.update({flag: getattr(item, flag) for flag in WEAPON_FLAGS})
     elif item_type is Armor:
         data.update(base_ac=item.base_ac, category=item.category, magic_bonus=item.magic_bonus)
@@ -217,7 +218,10 @@ def _item_from_data(data):
                    _string(data["damage_type"], "tipo de dano"),
                    ranged=ranged, finesse=finesse,
                    magic_bonus=_integer(data["magic_bonus"], "bônus mágico"),
-                   two_handed=two_handed, **flags), data)
+                   two_handed=two_handed,
+                   range_ft=_integer(data["range_ft"], "alcance") if "range_ft" in data else None,
+                   long_range_ft=_integer(data["long_range_ft"], "alcance longo") if "long_range_ft" in data else None,
+                   **flags), data)
     if kind == "Armor":
         return _item_image_from_data(
             Armor(name, cost, weight, _integer(data["base_ac"], "CA"),

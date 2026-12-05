@@ -1,11 +1,7 @@
 """Grick's dialog, Grick combat.
-    Same migration pattern as ``edrick.py`` and ``pelor.py``:
-  - ``host.city.set_screen("plaza")``  →  ``dialog.pending_transition =   - ``host.game_over = True``            →  ``ctx.game_over = True`` + ``Transition.quit()``
+Defeat and quit are routed by combat to the screen manager.
 
-The synchronous Combat call (``combat.run()``) is unchanged — it takes over
-the window directly. When it returns, we set the appropriate transition on
-the dialog and close it; the DialogScreen adapter propagates the transition
-to the manager.
+The synchronous Combat call takes over the window directly.
 """
 
 from pathlib import Path
@@ -58,14 +54,11 @@ def _enter_combat(dialog):
         + [GoblinArcher() for _ in range(4)])
 
     combat = Combat(host.window, host.party, mapa, monsters)
-    result = combat.run()
+    result = combat.run(host)
 
     if result == "victory":
         host.complete_quest(GRICK_QUEST_ID)
         return "house_empty"
-    # defeat or quit — signal end-of-game and close the dialog.
-    host.game_over = True
-    _set(dialog, Transition.quit())
     return None
 
 def _relax(dialog):
@@ -89,14 +82,11 @@ def _relax(dialog):
         + [GoblinArcher() for _ in range(4)])
 
     combat = Combat(host.window, host.party, mapa, monsters)
-    result = combat.run()
+    result = combat.run(host)
 
     if result == "victory":
         host.complete_quest(GRICK_QUEST_ID)
         return "house_empty"
-    # defeat or quit — signal end-of-game and close the dialog.
-    host.game_over = True
-    _set(dialog, Transition.quit())
     return None
 
 def change_background(dialog):

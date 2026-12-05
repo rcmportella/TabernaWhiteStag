@@ -54,6 +54,8 @@ BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
 # ---------------------------------------------------------------------------
 class TitleScreen(Screen):
     tag = "title"
+    background_name = "TavernaWhiteStag.png"
+    show_title = True
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -63,9 +65,11 @@ class TitleScreen(Screen):
         self.pending_continue_slot: Optional[int] = None
 
         self.background = pygame.image.load(
-            str(BACKGROUND_DIR / "TavernaWhiteStag.png")).convert()
-        self.title = pygame.image.load(
-            str(BACKGROUND_DIR / "Titulo.png")).convert_alpha()
+            str(BACKGROUND_DIR / self.background_name)).convert()
+        self.title = (
+            pygame.image.load(str(BACKGROUND_DIR / "Titulo.png")).convert_alpha()
+            if self.show_title else None
+        )
         self.menu = pygame.image.load(
             str(BACKGROUND_DIR / "Menu.png")).convert_alpha()
         self.menu = pygame.transform.smoothscale(
@@ -94,15 +98,16 @@ class TitleScreen(Screen):
     def draw(self, window: pygame.Surface) -> None:
         window.blit(self.background, (0, 0))
         elapsed = pygame.time.get_ticks() - self._animation_start
-        animating = elapsed < self._animation_duration
-        scale = (1 - 0.7 * min(elapsed / self._animation_duration, 1)) if animating else 0.3
-        width = round(self.title.get_width() * scale)
-        height = round(self.title.get_height() * scale)
-        window.blit(
-            pygame.transform.smoothscale(self.title, (width, height)),
-            ((self.background.get_width() - width) // 2,
-             self.background.get_height() - height),
-        )
+        animating = self.title is not None and elapsed < self._animation_duration
+        if self.title is not None:
+            scale = (1 - 0.7 * min(elapsed / self._animation_duration, 1)) if animating else 0.3
+            width = round(self.title.get_width() * scale)
+            height = round(self.title.get_height() * scale)
+            window.blit(
+                pygame.transform.smoothscale(self.title, (width, height)),
+                ((self.background.get_width() - width) // 2,
+                 self.background.get_height() - height),
+            )
         if not animating:
             window.blit(self.menu, self.menu_rect)
         if self.message:
@@ -191,6 +196,7 @@ class TitleScreen(Screen):
         self.ctx.aveline_intro_seen = False
         self.ctx.aveline_rumors_heard = set()
         self.ctx.save_slot = None
+        self.ctx.game_over = False
         # Replace title with the tavern, then push Theron's intro dialog on
         # top. Returning a list applies both in one frame.
         from tavern import TavernScreen
@@ -232,11 +238,18 @@ class TitleScreen(Screen):
             return NONE
         self.ctx.apply_game_state(state)
         self.ctx.save_slot = slot
+        self.ctx.game_over = False
         # Rebuild the stack from the saved location tag.
         from guluvia import LOCATION_FACTORIES
         from tavern import TavernScreen
         factory = LOCATION_FACTORIES.get(state.location, lambda ctx: TavernScreen(ctx))
         return Transition.replace(factory(self.ctx))
+
+
+class GameOverScreen(TitleScreen):
+    tag = "game_over"
+    background_name = "GameOver.png"
+    show_title = False
 
 
 # ---------------------------------------------------------------------------

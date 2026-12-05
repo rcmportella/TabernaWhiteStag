@@ -7,6 +7,7 @@ test_*.py
 !test_tavern_dialogue.py
 !test_save_slots.py
 !test_two_handed.py
+!test_game_over.py
 !test_equipment_images.py
 !test_equipment_shop.py
 !test_rings.py

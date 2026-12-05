@@ -671,7 +671,12 @@ class Combat:
                 for c in self.combatants:
                     if not c.is_player and c.entity.is_alive() and c.x == gx and c.y == gy:
                         dist = abs(c.x - self.current_combatant.x) + abs(c.y - self.current_combatant.y)
-                        if dist <= 1:
+                        weapon = self.current_combatant.entity.equipped_weapon
+                        attack_range = (
+                            weapon.long_range_ft
+                            if weapon and weapon.ranged else FEET_PER_TILE
+                        )
+                        if dist * FEET_PER_TILE <= attack_range:
                             if not self.current_combatant.has_acted:
                                 self._player_attack(c)
                             else:
@@ -711,16 +716,22 @@ class Combat:
 
         advantage = target.entity.consume_effect_tag("advantage_on_next_attack")
         weapon = player.entity.equipped_weapon
-        ranged_at_close_range = bool(
-            weapon
-            and weapon.ranged
-            and abs(target.x - player.x) + abs(target.y - player.y) == 1
+        ranged_attack = bool(weapon and weapon.ranged)
+        distance_ft = (abs(target.x - player.x) + abs(target.y - player.y)) * FEET_PER_TILE
+        ranged_disadvantage = ranged_attack and (
+            distance_ft > weapon.range_ft
+            or any(
+                not other.is_player and other.entity.is_alive()
+                and other.entity.can_act()
+                and abs(other.x - player.x) + abs(other.y - player.y) == 1
+                for other in self.combatants
+            )
         )
         hit, dmg, attack_roll = player.entity.attack_roll(
             target.entity.get_armor_class(),
             advantage=advantage,
             disadvantage=(
-                ranged_at_close_range
+                ranged_disadvantage
                 or bool(target.entity.conditions & Condition.INVISIBLE)
                 or target.entity.has_effect_tag("attacks_against_disadvantage")
             ),
@@ -730,7 +741,7 @@ class Combat:
         if hit:
             target.entity.take_damage(dmg)
             self.log.append(f"{player.entity.name} acerta {target.entity.name} com {attack_roll} (Dano: {dmg}).")
-            if target.entity.is_alive():
+            if target.entity.is_alive() and not ranged_attack:
                 self.pending_divine_smite_target = target
             if not target.entity.is_alive():
                 if not target.is_player:
@@ -1540,22 +1551,34 @@ class Combat:
                 sub = self.font.render("Clique para encerrar o jogo", True, TEXT)
             self.window.blit(sub, (self.screen_w // 2 - sub.get_width() // 2, self.screen_h // 2 + 20))
 
-    def run(self):
+    def run(self, ctx):
+        """Run combat and request the appropriate screen on defeat or quit."""
         # Enable key repeat so holding an arrow scrolls continuously.
         # 300ms initial delay, 80ms repeat interval.
         pygame.key.set_repeat(300, 80)
         clock = pygame.time.Clock()
         running = True
         while running:
+            if self.result == "defeat":
+                break
             self.draw()
             pygame.display.flip()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
-                    pygame.key.set_repeat(0)  # disable before returning
-                    return "quit"
-                res = self.handle_event(event)
-                if res == "exit":
+                    self.result = "quit"
                     running = False
+                    break
+                res = self.handle_event(event)
+                if res == "exit" or self.result == "defeat":
+                    running = False
+                    break
             clock.tick(60)
         pygame.key.set_repeat(0)  # disable key repeat after combat
+        if self.result == "defeat":
+            from main import GameOverScreen
+            from screens import Transition
+            ctx.manager.request_transition(Transition.reset(GameOverScreen(ctx)))
+        elif self.result == "quit":
+            from screens import Transition
+            ctx.manager.request_transition(Transition.quit())
         return self.result

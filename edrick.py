@@ -3,12 +3,10 @@
 Same migration pattern as ``castle.py`` and ``pelor.py``:
   - ``host.city.set_screen("plaza")``  →  ``dialog.pending_transition = Transition.pop_to("plaza")``
   - ``host.X_shop = Store(...)``         →  ``dialog.pending_transition = Transition.replace(StoreScreen(store))``
-  - ``host.game_over = True``            →  ``ctx.game_over = True`` + ``Transition.quit()``
+  - combat handles defeat and quit transitions.
 
-The synchronous Combat call (``combat.run()``) is unchanged — it takes over
-the window directly. When it returns, we set the appropriate transition on
-the dialog and close it; the DialogScreen adapter propagates the transition
-to the manager.
+The synchronous Combat call takes over the window directly. Defeat and quit
+are routed by combat to the screen manager.
 """
 
 from pathlib import Path
@@ -89,14 +87,11 @@ def _enter_basement(dialog):
         return None
 
     combat = Combat(host.window, host.party, mapa, [GiantRat() for _ in range(8)])
-    result = combat.run()
+    result = combat.run(host)
 
     if result == "victory":
         host.complete_quest(EDRICK_QUEST_ID)
         return "cellar_cleared"
-    # defeat or quit — signal end-of-game and close the dialog.
-    host.game_over = True
-    _set(dialog, Transition.quit())
     return None
 
 

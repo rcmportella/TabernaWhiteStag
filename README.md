@@ -63,12 +63,28 @@ continuam carregando sem anéis equipados.
 
 A CA usa a fórmula da armadura leve, média ou pesada, inclusive o limite de
 Destreza das armaduras médias. Armas à distância usam Destreza e armas com
-Finesse usam o maior modificador de Força ou Destreza. O sistema existente
+Finesse usam o maior modificador de Força ou Destreza. No combate, armas
+à distância podem atacar até seu alcance longo, com desvantagem além do
+alcance normal ou quando um inimigo capaz de agir está adjacente. O arco
+curto tem alcance de 80/320 pés; os alcances são preservados no salvamento.
+Armas à distância personalizadas aceitam `range_ft` e `long_range_ft`;
+se omitidos, armas conhecidas usam seus alcances padrão e outras usam 80/320.
+Armas de arremesso ainda não podem ser arremessadas no combate.
+O sistema existente
 de ataque e personagens ainda usa regras D20 anteriores: não foi convertido
 integralmente para 5.2.1. Proficiências, propriedades adicionais
-das armas (incluindo Versatile), alcance, ações e restrições
+das armas (incluindo Versatile), ações e restrições
 de armadura não são aplicados; o chamador deve controlar ações e distância
 ao administrar poções.
+
+# Derrota em combate
+
+Após uma derrota, a tela de Game Over oferece o mesmo menu inicial: Novo Jogo,
+Continuar, Carregar Jogo e Sair. Continuar recupera o salvamento mais recente;
+Carregar Jogo permite escolher um slot.
+Ao iniciar um combate, use `combat.run(ctx)` com o contexto do jogo;
+a própria rotina encaminha derrotas e fechamento da janela, retornando
+`"victory"` para que o chamador aplique as consequências da vitória.
 
 # Magias
 

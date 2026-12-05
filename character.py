@@ -158,6 +158,9 @@ class Character(TemporaryEffectMixin):
         self.layonhands_pool = 0  # Simplified pool of hit points for Lay on Hands
         if self.char_class == "Paladin":
             self.learn_spell(SPELL_LIBRARY["lay_on_hands"])
+        # Barbarian-specific state
+        self.rage_active = False
+        self.rage_uses = 0          # set by _update_derived_stats
         # Experience and wealth
         self.experience = 0
         self.gold = 0
@@ -235,6 +238,18 @@ class Character(TemporaryEffectMixin):
             self.fortitude_save = 2 + (self.level // 2)
             self.reflex_save = 0 + (self.level // 3)
             self.will_save = 0 + (self.level // 3)
+            # Rage uses per long rest: 2 at levels 1-4, 3 at 5-11,
+            # 4 at 12-16, 5 at 17-19, unlimited at 20.
+            if self.level >= 20:
+                self.rage_uses = 999
+            elif self.level >= 17:
+                self.rage_uses = 5
+            elif self.level >= 12:
+                self.rage_uses = 4
+            elif self.level >= 5:
+                self.rage_uses = 3
+            else:
+                self.rage_uses = 2
         elif self.char_class == "Ranger":
             self.max_hp = 10 + con_mod + (self.level - 1) * (6 + con_mod)
             self.base_attack_bonus = self.level
@@ -331,6 +346,10 @@ class Character(TemporaryEffectMixin):
         dex_mod = self.get_ability_modifier('dexterity')
         if isinstance(self.equipped_armor, Armor):
             return self.equipped_armor.armor_class(dex_mod)
+        # Barbarian Unarmored Defense: 10 + Dex + Con when not wearing armor.
+        if self.char_class == "Barbarian" and self.equipped_armor is None:
+            con_mod = self.get_ability_modifier('constitution')
+            return 10 + dex_mod + con_mod
         # Preserve compatibility with older equipment objects.
         return 10 + dex_mod + getattr(self.equipped_armor, 'ac_bonus', 0)
 
@@ -948,6 +967,33 @@ class Character(TemporaryEffectMixin):
         self.spell_slots[spell.level] -= 1
         return True, result
         
+    # --- Barbarian Rage -------------------------------------------------
+    @property
+    def rage_damage_bonus(self):
+        """Bonus melee damage while raging: +2 (levels 1-8), +3 (level 9+)."""
+        if not self.rage_active:
+            return 0
+        return 3 if self.level >= 9 else 2
+
+    def enter_rage(self):
+        """Enter rage if uses are available. Returns True on success."""
+        if self.char_class != "Barbarian":
+            return False
+        if self.rage_active:
+            return False
+        if self.rage_uses <= 0:
+            return False
+        if not self.can_act():
+            return False
+        self.rage_active = True
+        if self.rage_uses < 999:  # 999 = unlimited at level 20
+            self.rage_uses -= 1
+        return True
+
+    def end_rage(self):
+        """End rage (called when rage duration expires or combat ends)."""
+        self.rage_active = False
+
     def short_rest(self):
         """Short rest to restore some HP"""
         heal_amount = max(1, self.level)
@@ -970,6 +1016,7 @@ class Character(TemporaryEffectMixin):
             self.stable = False
             self.death_successes = 0
             self.death_failures = 0
+            self.rage_active = False
             self.conditions = Condition.NONE  # remove todas as condições, inclusive poisons
 
     def can_act(self):

@@ -20,7 +20,7 @@ import pygame
 from character import Character
 from character_creation import load_portraits
 from equipment import (
-    dagger, greataxe, leather_armor, mace, quarterstaff,
+    dagger, greataxe, leather_armor, mace, quarterstaff, longsword, spear, short_bow
 )
 from party import Party
 from quests import QuestJournal
@@ -34,8 +34,10 @@ RECRUITS = (
     ("Celeste", "Cleric",   "Clériga",     14,  8, 13, 10, 15, 12),
     ("Faelan",  "Rogue",    "Ladino",      10, 15, 13, 14, 10, 10),
     ("Isolde",  "Wizard",   "Maga",         8, 12, 13, 15, 14, 10),
-    ("Wulfgar", "Fighter",  "Guerreiro",   15, 13, 14, 10, 12,  8),
+    ("Wulfgar", "Barbarian",  "Bárbaro",   15, 13, 14, 10, 12,  8),
     ("Maeve",   "Sorcerer", "Feiticeira",  10, 13, 14,  8, 12, 15),
+    ("Sylvaris", "Ranger", "Patrulheiro", 12, 15, 13, 8, 14, 10),
+    ("Sylvana", "Ranger", "Patrulheira", 12, 15, 13, 8, 14, 10)
 )
 
 # Per-recruit starting spells and equipment. Kept here so the tavern screen
@@ -54,6 +56,9 @@ RECRUIT_GEAR = {
     "Maeve":   (quarterstaff,),
     "Isolde":  (dagger,),
     "Celeste": (mace, leather_armor),
+    "Sylvaris": (spear, leather_armor),
+    "Sylvana": (short_bow, leather_armor),
+    "Aldric": (longsword, leather_armor),
 }
 
 

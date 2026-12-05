@@ -42,16 +42,12 @@ def build_mere_haunted_dialog(host) -> Dialog:
             return None
 
         combat = Combat(host.window, host.party, mapa, [Zombie() for _ in range(10)])
-        result = combat.run()
+        result = combat.run(host)
 
         if result == "victory":
             host.accept_quest(MERE_QUEST_ID)
             host.quests.mark_ready(MERE_QUEST_ID, "mere_plaza_cleared")
             return "plazacleared"
-        # defeat or quit — end the game.
-        host.game_over = True
-        dialog.pending_transition = Transition.quit()
-        dialog.close()
         return None
 
     # --- post-battle callbacks ------------------------------------------
