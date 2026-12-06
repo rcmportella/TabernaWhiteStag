@@ -626,3 +626,11 @@ def scroll_of_magic_missile() -> ScrollOfMagicMissile:
 def scroll_of_burning_hands() -> ScrollOfBurningHands:
     return ScrollOfBurningHands()
 
+def holy_symbol_cruz_latina() -> HolySymbol:
+    symbol = HolySymbol("Cruz Latina", 5, 1)
+    symbol.image_name = "HolySymbolCruzLatina.png"
+    return symbol
+def holy_symbol_cruz_celta() -> HolySymbol:
+    symbol = HolySymbol("Cruz Celta", 5, 1)
+    symbol.image_name = "HolySymbolCruzCelta.png"
+    return symbol

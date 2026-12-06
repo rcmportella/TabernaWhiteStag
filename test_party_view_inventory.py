@@ -12,10 +12,11 @@ import pygame
 from character import Character
 from equipment import HealingPotion, RationPack, Scroll, dagger, ring_of_protection
 from party import Party
-from spell import MagicMissile, Shield
+from spell import MagicMissile, Shield, SPELL_LIBRARY
 from tavern import (
-    BACKPACK_LIST, DETAILS_LINE_HEIGHT, LEVEL_UP_BUTTON, PARTY_ACTION, PARTY_TRANSFER,
-    TARGET_CONFIRM, TARGET_NEXT, PartyViewScreen, RecruitDetailsScreen,
+    BACKPACK_LIST, DETAILS_BACK, DETAILS_LINE_HEIGHT, DETAILS_LIST, LEVEL_UP_BUTTON,
+    PARTY_ACTION, PARTY_EQUIPMENT, PARTY_TRANSFER, TARGET_CONFIRM, TARGET_NEXT,
+    PartyViewScreen, RecruitDetailsScreen,
 )
 
 
@@ -219,6 +220,68 @@ class PartyViewInventoryTests(unittest.TestCase):
         self.assertEqual(self.hero.level, 2)
         self.assertEqual(self.hero.proficiency_bonus, 2)
         self.assertIn("Nível aumentado para 2", self.screen.message)
+
+    def test_spellcaster_learns_level_up_choices_before_preparing_them(self):
+        hero = Character("Maga", "Wizard")
+        hero.gain_experience(300)
+        party = Party(hero)
+        context = SimpleNamespace(
+            party=party,
+            tavern_background=pygame.Surface(self.window.get_size()),
+        )
+        screen = PartyViewScreen(context)
+
+        screen._handle_click(LEVEL_UP_BUTTON.center)
+
+        self.assertEqual(hero.level, 1)
+        self.assertEqual(screen.mode, "level_up_spells")
+        self.assertEqual(hero.level_up_spell_choice_limit, 5)
+        spell = SPELL_LIBRARY["magic_missile"]
+        candidates = screen.spell_candidates()
+        index = candidates.index(spell)
+        screen.scroll = min(index, screen.max_scroll())
+        visible_index = index - screen.scroll
+        screen._handle_click((
+            DETAILS_LIST.x + 20,
+            DETAILS_LIST.y + 8 + visible_index * DETAILS_LINE_HEIGHT + 5,
+        ))
+        self.assertEqual(screen.spell_selection, [spell])
+
+        screen._handle_click(PARTY_EQUIPMENT.center)
+
+        self.assertEqual(hero.level, 2)
+        self.assertIn(spell, hero.known_spells)
+        self.assertNotIn(spell, hero.prepared_spells)
+        hero.prepare_spells([spell])
+        self.assertIn(spell, hero.prepared_spells)
+
+    def test_level_up_spell_choices_respect_limit_and_can_be_cancelled(self):
+        hero = Character("Maga", "Wizard")
+        hero.gain_experience(300)
+        context = SimpleNamespace(
+            party=Party(hero),
+            tavern_background=pygame.Surface(self.window.get_size()),
+        )
+        screen = PartyViewScreen(context)
+        screen._handle_click(LEVEL_UP_BUTTON.center)
+        candidates = screen.spell_candidates()
+        limit = hero.level_up_spell_choice_limit
+
+        for spell in candidates[:limit + 1]:
+            index = candidates.index(spell)
+            screen.scroll = min(index, screen.max_scroll())
+            visible_index = index - screen.scroll
+            screen._handle_click((
+                DETAILS_LIST.x + 20,
+                DETAILS_LIST.y + 8 + visible_index * DETAILS_LINE_HEIGHT + 5,
+            ))
+
+        self.assertEqual(len(screen.spell_selection), limit)
+        self.assertIn("no máximo", screen.message)
+        screen._handle_click(DETAILS_BACK.center)
+        self.assertEqual(hero.level, 1)
+        self.assertEqual(screen.mode, "character")
+        self.assertFalse(hero.known_spells)
 
 
 if __name__ == "__main__":

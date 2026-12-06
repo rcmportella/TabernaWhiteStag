@@ -92,6 +92,17 @@ class SpellComponentTests(unittest.TestCase):
         self.assertNotIn(moss, hero.inventory)
         self.assertIn(firefly, hero.inventory)
 
+    def test_cantrips_can_be_cast_repeatedly_without_consuming_slots(self):
+        hero, spell = self.wizard("fire_bolt")
+        initial_cantrip_slots = hero.spell_slots[0]
+
+        for _ in range(initial_cantrip_slots + 2):
+            self.assertTrue(hero.can_cast_spell(spell))
+            self.assertTrue(hero.cast_spell(spell, GiantRat())[0])
+
+        self.assertEqual(hero.spell_slots[0], initial_cantrip_slots)
+        self.assertTrue(hero.can_cast_spell(spell))
+
     def test_multiple_ingredients_are_all_required_and_consumed(self):
         hero, spell = self.wizard("fireball")
         guano = SpellComponent("bat_guano")
@@ -120,6 +131,78 @@ class SpellComponentTests(unittest.TestCase):
         self.assertTrue(hero.cast_spell(spell, hero)[0])
         self.assertIn(cheap, hero.inventory)
         self.assertNotIn(valid, hero.inventory)
+
+    def test_aid_requires_white_cloth_in_the_casters_inventory(self):
+        hero = Character("Clérigo", "Cleric", 3)
+        spell = SPELL_LIBRARY["aid"]
+        hero.learn_spell(spell)
+        hero.prepare_spells([spell])
+
+        success, message = hero.cast_spell(spell, hero)
+        self.assertFalse(success)
+        self.assertIn("Tira de tecido branco", message)
+        self.assertEqual(hero.spell_slots[2], 2)
+
+        cloth = SpellComponent("white_cloth")
+        hero.add_item(cloth)
+        self.assertTrue(hero.cast_spell(spell, hero)[0])
+        self.assertNotIn(cloth, hero.inventory)
+
+    def test_material_spells_are_blocked_by_adjacent_enemies(self):
+        hero = Character("Clérigo", "Cleric", 3)
+        spell = SPELL_LIBRARY["aid"]
+        hero.learn_spell(spell)
+        hero.prepare_spells([spell])
+        cloth = SpellComponent("white_cloth")
+        hero.add_item(cloth)
+        combat = Combat(self.window, Party(hero), TileMap(
+            tile_size=96, cols=8, rows=8, tile_count=1), [])
+        caster = combat.combatants[0]
+        enemy = Combatant(GiantRat(), False, tile_size=96)
+        combat.combatants.append(enemy)
+        caster.x, caster.y = 1, 1
+        enemy.x, enemy.y = 2, 1
+        combat.turn_index = 0
+
+        self.assertNotIn(spell, combat._get_castable_spells())
+        combat._cast_spell_on_target(spell, caster)
+        self.assertIn("inimigos adjacentes", combat.log[-1])
+        self.assertIn(cloth, hero.inventory)
+        self.assertEqual(hero.spell_slots[2], 2)
+        self.assertFalse(caster.has_acted)
+
+        enemy.x, enemy.y = 4, 1
+        self.assertIn(spell, combat._get_castable_spells())
+        combat._cast_spell_on_target(spell, caster)
+        self.assertTrue(caster.has_acted)
+        self.assertNotIn(cloth, hero.inventory)
+        self.assertEqual(hero.spell_slots[2], 1)
+
+    def test_material_area_spells_are_blocked_by_adjacent_enemies(self):
+        hero = Character("Maga", "Wizard", 5)
+        spell = SPELL_LIBRARY["fireball"]
+        hero.learn_spell(spell)
+        hero.prepare_spells([spell])
+        guano, sulfur = SpellComponent("bat_guano"), SpellComponent("sulfur")
+        hero.add_item(guano)
+        hero.add_item(sulfur)
+        combat = Combat(self.window, Party(hero), TileMap(
+            tile_size=96, cols=8, rows=8, tile_count=1), [])
+        caster = combat.combatants[0]
+        enemy = Combatant(GiantRat(), False, tile_size=96)
+        combat.combatants.append(enemy)
+        caster.x, caster.y = 1, 1
+        enemy.x, enemy.y = 2, 1
+        combat.turn_index = 0
+        initial_slots = hero.spell_slots[3]
+
+        combat._cast_spell_in_area(spell, 5, 1)
+
+        self.assertIn("inimigos adjacentes", combat.log[-1])
+        self.assertIn(guano, hero.inventory)
+        self.assertIn(sulfur, hero.inventory)
+        self.assertEqual(hero.spell_slots[3], initial_slots)
+        self.assertFalse(caster.has_acted)
 
     def test_exception_does_not_consume_material_slot_or_scroll(self):
         hero, spell = self.wizard("dragons_breath", 3)

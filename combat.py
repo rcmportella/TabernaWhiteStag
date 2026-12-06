@@ -82,7 +82,17 @@ class Combat:
         self.selected_spell = None
         self.spell_buttons = []
         self.pending_divine_smite_target = None
-        self.bonus_action_button = None
+        prompt_width = min(560, self.screen_w - 40)
+        prompt_height = 190
+        prompt_x = (self.screen_w - prompt_width) // 2
+        prompt_y = (self.screen_h - prompt_height) // 2
+        self.divine_smite_prompt_rect = pygame.Rect(
+            prompt_x, prompt_y, prompt_width, prompt_height)
+        button_width = (prompt_width - 60) // 2
+        self.divine_smite_yes_button = pygame.Rect(
+            prompt_x + 20, prompt_y + 125, button_width, 44)
+        self.divine_smite_no_button = pygame.Rect(
+            prompt_x + 40 + button_width, prompt_y + 125, button_width, 44)
         self.breath_action_button = None
         self.breath_aiming = False
         self.breath_choosing_type = False
@@ -511,9 +521,10 @@ class Combat:
     def handle_event(self, event):
         # Map scrolling with arrow keys — works in any state (player turn,
         # enemy turn, spell selection). Scrolls by one tile per press.
-        if event.type == pygame.KEYDOWN and event.key in (
+        if (self.pending_divine_smite_target is None
+                and event.type == pygame.KEYDOWN and event.key in (
             pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN
-        ):
+        )):
             step = self.tile_size
             if event.key == pygame.K_LEFT:
                 self.scroll_x -= step
@@ -627,6 +638,18 @@ class Combat:
             return None
 
         if self.state == "player_turn":
+            if self.pending_divine_smite_target is not None:
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if self.divine_smite_yes_button.collidepoint(event.pos):
+                        self._use_divine_smite()
+                    elif self.divine_smite_no_button.collidepoint(event.pos):
+                        self._decline_divine_smite()
+                elif event.type == pygame.KEYDOWN:
+                    if event.key in (pygame.K_y, pygame.K_RETURN):
+                        self._use_divine_smite()
+                    elif event.key in (pygame.K_n, pygame.K_ESCAPE):
+                        self._decline_divine_smite()
+                return None
             if not self.current_combatant.entity.can_act():
                 self._end_player_turn()
                 return None
@@ -647,13 +670,6 @@ class Combat:
                     self.log.append("Escolha a direção do sopro (ESC cancela).")
                     return None
 
-                if (
-                    self.bonus_action_button is not None
-                    and self.bonus_action_button.collidepoint(event.pos)
-                ):
-                    self._use_divine_smite()
-                    return None
-                
                 # Verifica clique no botão de castear magia
                 if hasattr(self, 'spell_button') and self.spell_button.collidepoint(event.pos):
                     if not self.current_combatant.has_acted:
@@ -712,6 +728,7 @@ class Combat:
     def _player_attack(self, target_combatant):
         player = self.current_combatant
         target = target_combatant
+        self.pending_divine_smite_target = None
         player.entity.remove_temporary_effect("dragons_breath")
 
         advantage = target.entity.consume_effect_tag("advantage_on_next_attack")
@@ -741,7 +758,13 @@ class Combat:
         if hit:
             target.entity.take_damage(dmg)
             self.log.append(f"{player.entity.name} acerta {target.entity.name} com {attack_roll} (Dano: {dmg}).")
-            if target.entity.is_alive() and not ranged_attack:
+            if (
+                target.entity.is_alive()
+                and not ranged_attack
+                and not player.has_bonus_acted
+                and player.entity.char_class == "Paladin"
+                and player.entity.can_cast_spell(SPELL_LIBRARY["divine_smite"])
+            ):
                 self.pending_divine_smite_target = target
             if not target.entity.is_alive():
                 if not target.is_player:
@@ -762,7 +785,9 @@ class Combat:
         if self.current_combatant.has_bonus_acted:
             self.log.append("Você já usou sua ação bônus neste turno.")
             return
-        if target_combatant is None or not player.can_cast_spell(spell):
+        if (player.char_class != "Paladin" or target_combatant is None
+                or not target_combatant.entity.is_alive()
+                or not player.can_cast_spell(spell)):
             self.log.append("Divine Smite não está disponível.")
             return
 
@@ -776,6 +801,16 @@ class Combat:
         if not target_combatant.entity.is_alive() and not target_combatant.is_player:
             self.log.append(f"{target_combatant.entity.name} caiu!")
 
+    def _decline_divine_smite(self):
+        target = self.pending_divine_smite_target
+        if target is None:
+            return
+        self.pending_divine_smite_target = None
+        self.log.append(
+            f"{self.current_combatant.entity.name} escolheu não usar "
+            f"Divine Smite contra {target.entity.name}."
+        )
+
     def _get_castable_spells(self):
         """Get list of spells the current player can cast.
         
@@ -784,31 +819,27 @@ class Combat:
         """
         player = self.current_combatant.entity
         castable = []
+        adjacent_enemy = self._has_adjacent_enemy()
         
         # Add prepared spells (level 0 or with available slots)
         for spell in player.prepared_spells:
             if (
                 spell.casting_time != "1 bonus action"
                 and (spell.level == 0 or player.spell_slots.get(spell.level, 0) > 0)
+                and not (adjacent_enemy and "M" in spell.components)
             ):
                 castable.append(spell)
         
         # Add cantrips from known_spells that aren't already listed
         # D&D 5e: Cantrips can be cast without preparation
         for spell in player.known_spells:
-            if spell.level == 0 and spell not in castable:
+            if (spell.level == 0 and spell not in castable
+                    and not (adjacent_enemy and "M" in spell.components)):
                 castable.append(spell)
 
         # Scroll spells are available directly from the backpack. They do not
         # require preparation or spell slots and become unusable if an enemy
         # is adjacent to the caster.
-        adjacent_enemy = any(
-            combatant.is_player is False
-            and combatant.entity.is_alive()
-            and abs(combatant.x - self.current_combatant.x)
-            + abs(combatant.y - self.current_combatant.y) <= 1
-            for combatant in self.combatants
-        )
         if not adjacent_enemy:
             for item in player.inventory:
                 if isinstance(item, Scroll):
@@ -921,6 +952,21 @@ class Combat:
             for combatant in self.combatants
         )
 
+    def _validate_spell_materials(self, spell):
+        player = self.current_combatant.entity
+        if spell_materials(player.inventory, spell) is None:
+            self.log.append(
+                f"Componente material necessário: {describe_spell_materials(spell)}"
+            )
+            return False
+        if "M" in spell.components and self._has_adjacent_enemy():
+            self.log.append(
+                "Não é possível lançar magias com componentes materiais "
+                "enquanto houver inimigos adjacentes."
+            )
+            return False
+        return True
+
     def _find_scroll_for_spell(self, spell):
         caster = self.current_combatant.entity
         for item in caster.inventory:
@@ -990,8 +1036,7 @@ class Combat:
                 self.log.append(f"{target.name} já está caído.")
             return
 
-        if spell_materials(player.inventory, spell) is None:
-            self.log.append(f"Componente material necessário: {describe_spell_materials(spell)}")
+        if not self._validate_spell_materials(spell):
             return
 
         # Scrolls bypass known/prepared spell and spell-slot restrictions.
@@ -1188,8 +1233,7 @@ class Combat:
 
     def _can_cast_selected_spell(self, spell):
         player = self.current_combatant.entity
-        if spell_materials(player.inventory, spell) is None:
-            self.log.append(f"Componente material necessário: {describe_spell_materials(spell)}")
+        if not self._validate_spell_materials(spell):
             return False
         scroll = self._find_scroll_for_spell(spell)
         if scroll is not None:
@@ -1422,7 +1466,6 @@ class Combat:
 
         # Botão Terminar Turno
         if self.state == "player_turn":
-            self.bonus_action_button = None
             self.breath_action_button = None
             pygame.draw.rect(self.window, BUTTON, self.end_turn_button, border_radius=6)
             pygame.draw.rect(self.window, GOLD, self.end_turn_button, 2, border_radius=6)
@@ -1450,31 +1493,6 @@ class Combat:
                 pygame.draw.rect(self.window, GOLD, self.spell_button, 2, border_radius=6)
                 btn_text = self.small_font.render("Magia (S)", True, TEXT)
                 self.window.blit(btn_text, btn_text.get_rect(center=self.spell_button.center))
-
-            can_smite = (
-                self.pending_divine_smite_target is not None
-                and not self.current_combatant.has_bonus_acted
-                and self.current_combatant.entity.can_cast_spell(
-                    SPELL_LIBRARY["divine_smite"]
-                )
-            )
-            if can_smite:
-                self.bonus_action_button = pygame.Rect(
-                    self.log_x, self.screen_h - 160, 190, 40)
-                pygame.draw.rect(
-                    self.window, BUTTON, self.bonus_action_button,
-                    border_radius=6,
-                )
-                pygame.draw.rect(
-                    self.window, GOLD, self.bonus_action_button, 2,
-                    border_radius=6,
-                )
-                btn_text = self.small_font.render(
-                    "Divine Smite (Bônus)", True, TEXT)
-                self.window.blit(
-                    btn_text,
-                    btn_text.get_rect(center=self.bonus_action_button.center),
-                )
 
         # Log de Combate
         log_rect = pygame.Rect(self.log_x, 70, LOG_WIDTH, self.screen_h - 150)
@@ -1550,6 +1568,41 @@ class Combat:
             else:
                 sub = self.font.render("Clique para encerrar o jogo", True, TEXT)
             self.window.blit(sub, (self.screen_w // 2 - sub.get_width() // 2, self.screen_h // 2 + 20))
+
+        if self.pending_divine_smite_target is not None:
+            overlay = pygame.Surface(
+                (self.screen_w, self.screen_h), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 150))
+            self.window.blit(overlay, (0, 0))
+            pygame.draw.rect(
+                self.window, (30, 24, 20), self.divine_smite_prompt_rect,
+                border_radius=8)
+            pygame.draw.rect(
+                self.window, GOLD, self.divine_smite_prompt_rect, 2,
+                border_radius=8)
+            prompt = self.font.render(
+                f"Acerto em {self.pending_divine_smite_target.entity.name}. "
+                "Lançar Divine Smite?",
+                True,
+                TEXT,
+            )
+            self.window.blit(
+                prompt,
+                prompt.get_rect(center=(
+                    self.divine_smite_prompt_rect.centerx,
+                    self.divine_smite_prompt_rect.y + 55,
+                )),
+            )
+            for rect, label in (
+                (self.divine_smite_yes_button, "Lançar"),
+                (self.divine_smite_no_button, "Não lançar"),
+            ):
+                pygame.draw.rect(
+                    self.window, BUTTON, rect, border_radius=6)
+                pygame.draw.rect(
+                    self.window, GOLD, rect, 2, border_radius=6)
+                text = self.small_font.render(label, True, TEXT)
+                self.window.blit(text, text.get_rect(center=rect.center))
 
     def run(self, ctx):
         """Run combat and request the appropriate screen on defeat or quit."""

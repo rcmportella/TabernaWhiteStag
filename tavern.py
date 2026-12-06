@@ -719,7 +719,7 @@ class PartyViewScreen(Screen):
         character = self.character
         if self.mode == "equipment":
             return [line for _, line in self.backpack_rows()] or ["Mochila vazia"]
-        if self.mode == "spells":
+        if self.mode in ("spells", "level_up_spells"):
             return ([f"[{'X' if s in self.spell_selection else ' '}] "
                      f"{s.name} (nível {s.level})"
                      for s in self.spell_candidates()] or ["Nenhuma magia disponível"])
@@ -741,6 +741,8 @@ class PartyViewScreen(Screen):
 
     def spell_candidates(self):
         character = self.character
+        if self.mode == "level_up_spells":
+            return character.level_up_spell_candidates()
         return [s for s in character.known_spells
                 if s.level > 0 and s not in character.always_prepared_spells]
 
@@ -752,6 +754,12 @@ class PartyViewScreen(Screen):
         self.mode = "spells"
         self.scroll = 0
         self.spell_selection = self.character.prepared_spells.copy()
+        self.message = ""
+
+    def open_level_up_spell_mode(self):
+        self.mode = "level_up_spells"
+        self.scroll = 0
+        self.spell_selection = []
         self.message = ""
 
     def clear_selection(self):
@@ -881,7 +889,7 @@ class PartyViewScreen(Screen):
                 item = getattr(character, f"equipped_{slot}")
                 _text(window, f"{label}: {item or 'Nenhum'}", (100, 210 + index * 65), self.font)
             _text(window, "Mochila", (780, 150), self.font, GOLD)
-        else:  # spells
+        elif self.mode == "spells":
             _text(window, f"Preparar magias — {character.name}", (100, 90), self.title_font, GOLD)
             _text(window,
                   f"Selecionadas: {len(self.spell_selection)}/{character.prepared_spell_limit}",
@@ -891,6 +899,31 @@ class PartyViewScreen(Screen):
             _text(window, "Trocas: descanso longo (mago/clérigo/paladino/patrulheiro);",
                   (100, 250), self.small_font)
             _text(window, "feiticeiro: ao subir de nível.", (100, 280), self.small_font)
+            for index, line in enumerate(wrap(self.message, 90)):
+                _text(window, line, (100, 350 + index * 30), self.small_font, GOLD)
+        else:
+            _text(
+                window,
+                f"Aprender magias — nível {character.level + 1}",
+                (100, 90),
+                self.title_font,
+                GOLD,
+            )
+            _text(
+                window,
+                f"Selecionadas: {len(self.spell_selection)}/"
+                f"{character.level_up_spell_choice_limit}",
+                (100, 160),
+                self.font,
+            )
+            _text(
+                window,
+                "Escolha novas magias da lista da classe. Elas ficarão conhecidas; "
+                "magias de nível 1+ poderão ser preparadas depois; truques ficam "
+                "disponíveis imediatamente.",
+                (100, 210),
+                self.small_font,
+            )
             for index, line in enumerate(wrap(self.message, 90)):
                 _text(window, line, (100, 350 + index * 30), self.small_font, GOLD)
 
@@ -926,7 +959,9 @@ class PartyViewScreen(Screen):
                 _button(window, PARTY_SPELLS, "Magias")
         elif self.mode == "spells":
             _button(window, PARTY_EQUIPMENT, "Confirmar")
-        if len(self.ctx.party) > 1:
+        elif self.mode == "level_up_spells":
+            _button(window, PARTY_EQUIPMENT, "Subir nível")
+        if len(self.ctx.party) > 1 and self.mode != "level_up_spells":
             _button(window, PARTY_PREVIOUS, "<")
             _button(window, PARTY_NEXT, ">")
             _text(window, f"{self.member_index + 1}/{len(self.ctx.party)}",
@@ -937,6 +972,8 @@ class PartyViewScreen(Screen):
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             if self.mode == "character":
                 return Transition.pop()
+            if self.mode == "level_up_spells":
+                self.spell_selection = []
             self.mode = "character"
             self.scroll = 0
             self.clear_selection()
@@ -954,6 +991,8 @@ class PartyViewScreen(Screen):
         if DETAILS_BACK.collidepoint(pos):
             if self.mode == "character":
                 return Transition.pop()
+            if self.mode == "level_up_spells":
+                self.spell_selection = []
             self.mode = "character"
             self.scroll = 0
             self.clear_selection()
@@ -965,8 +1004,11 @@ class PartyViewScreen(Screen):
             return NONE
         if self.mode == "character" and LEVEL_UP_BUTTON.collidepoint(pos):
             if self.character.can_level_up:
-                self.character.level_up()
-                self.message = f"Nível aumentado para {self.character.level}."
+                if self.character.level_up_spell_candidates():
+                    self.open_level_up_spell_mode()
+                else:
+                    self.character.level_up()
+                    self.message = f"Nível aumentado para {self.character.level}."
             return NONE
         if (self.mode == "character" and PARTY_SPELLS.collidepoint(pos)
                 and self.character.prepared_spell_limit):
@@ -979,7 +1021,30 @@ class PartyViewScreen(Screen):
             except ValueError as exc:
                 self.message = f"Não foi possível preparar magias: {exc}"
             return NONE
-        if len(self.ctx.party) > 1 and (PARTY_PREVIOUS.collidepoint(pos) or PARTY_NEXT.collidepoint(pos)):
+        if self.mode == "level_up_spells" and PARTY_EQUIPMENT.collidepoint(pos):
+            available = set(self.character.level_up_spell_candidates())
+            limit = self.character.level_up_spell_choice_limit
+            if (not self.character.can_level_up or len(self.spell_selection) > limit
+                    or any(spell not in available for spell in self.spell_selection)):
+                self.message = "A seleção de magias não é válida para este nível."
+                return NONE
+            learned = self.spell_selection.copy()
+            self.character.level_up()
+            for spell in learned:
+                self.character.learn_spell(spell)
+            self.mode = "character"
+            self.scroll = 0
+            self.message = f"Nível aumentado para {self.character.level}."
+            if learned:
+                self.message += " Magias aprendidas: " + ", ".join(
+                    spell.name for spell in learned
+                ) + "."
+            else:
+                self.message += " Nenhuma magia nova aprendida."
+            self.spell_selection = []
+            return NONE
+        if (len(self.ctx.party) > 1 and self.mode != "level_up_spells"
+                and (PARTY_PREVIOUS.collidepoint(pos) or PARTY_NEXT.collidepoint(pos))):
             step = -1 if PARTY_PREVIOUS.collidepoint(pos) else 1
             self.member_index = (self.member_index + step) % len(self.ctx.party)
             self.scroll = 0
@@ -993,7 +1058,8 @@ class PartyViewScreen(Screen):
         if self.mode == "equipment":
             self._handle_backpack_click(pos)
             return NONE
-        if self.mode == "spells" and DETAILS_LIST.inflate(-12, -8).collidepoint(pos):
+        if (self.mode in ("spells", "level_up_spells")
+                and DETAILS_LIST.inflate(-12, -8).collidepoint(pos)):
             relative = (pos[1] - DETAILS_LIST.y - 8) // DETAILS_LINE_HEIGHT
             index = relative + self.scroll
             candidates = self.spell_candidates()
@@ -1003,6 +1069,11 @@ class PartyViewScreen(Screen):
                 if spell in self.spell_selection:
                     self.spell_selection.remove(spell)
                 else:
+                    if self.mode == "level_up_spells":
+                        limit = self.character.level_up_spell_choice_limit
+                        if len(self.spell_selection) >= limit:
+                            self.message = f"Você pode escolher no máximo {limit} magias."
+                            return NONE
                     self.spell_selection.append(spell)
                 self.message = ""
             return NONE

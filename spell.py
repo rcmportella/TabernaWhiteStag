@@ -438,6 +438,32 @@ class Bless(Spell):
         )
         return f"{target.name} is blessed! Attack bonus increased."
 
+class ProtectionFromEvilandGood(Spell):
+    """Protection from Evil and Good - defensive buff"""
+
+    def __init__(self):
+        super().__init__(
+            name="Protection from Evil and Good",
+            level=1,
+            school="Abjuration",
+            duration="10 minutes",
+            components=("V", "S", "M"),
+            material_component="a flask of holy water",
+            material_requirements=(("holy water",),),
+            concentration=True,
+            description="Grants a +2 bonus to AC and saving throws against evil creatures."
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            target = caster
+
+        self.apply_effect(
+            caster, target,
+            modifiers={"ac": 2, "saving_throw": 2},
+        )
+        return f"{target.name} is protected from evil and good! AC and saving throws increased."
+
 
 class DetectMagic(Spell):
     """Detect Magic - senses magical auras"""

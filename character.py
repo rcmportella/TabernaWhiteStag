@@ -5,10 +5,10 @@ import dice
 from effects import Condition, TemporaryEffectMixin
 from equipment import (
     Armor, Equipment, HolySymbol, HolyWater, Potion, RationPack, Ring, Shield, Weapon,
-    Scroll, group_inventory_items, holy_symbol, inventory_item_label,
+    Scroll, group_inventory_items,  inventory_item_label,holy_symbol_cruz_latina,holy_symbol_cruz_celta
 )
 from items import describe_spell_materials, spell_materials
-from spell import DragonsBreath, SPELL_LIBRARY
+from spell import DragonsBreath, SPELL_LIBRARY, SPELL_LISTS
 
 
 # Classes that can only have a specific alignment
@@ -145,8 +145,10 @@ class Character(TemporaryEffectMixin):
         self.equipped_shield = None
         self.equipped_ring_left = None
         self.equipped_ring_right = None
-        if self.char_class in ("Paladin", "Cleric"):
-            self.add_item(holy_symbol())
+        if self.char_class in ("Paladin"):
+            self.add_item(holy_symbol_cruz_latina())
+        if self.char_class in ("Cleric"):
+            self.add_item(holy_symbol_cruz_celta())
         
         # Spells (for spellcasting classes)
         self.known_spells = []
@@ -885,12 +887,41 @@ class Character(TemporaryEffectMixin):
 
     @property
     def prepared_spell_limit(self):
+        return self.spell_limit_for_level(self.level)
+
+    def spell_limit_for_level(self, level):
         limits = PREPARED_SPELL_LIMITS.get(self.char_class)
         if limits is None:
             return 0
-        if not 1 <= self.level <= len(limits):
+        if type(level) is not int or not 1 <= level <= len(limits):
             raise ValueError("Prepared spell limits are defined for levels 1-20")
-        return limits[self.level - 1]
+        return limits[level - 1]
+
+    @property
+    def level_up_spell_choice_limit(self):
+        if not self.can_level_up:
+            return 0
+        return self.spell_limit_for_level(self.level + 1)
+
+    def max_spell_level_for_level(self, level):
+        if not 1 <= level <= MAX_CHARACTER_LEVEL:
+            raise ValueError("Spell levels are defined for character levels 1-20")
+        if self.char_class in ("Paladin", "Ranger"):
+            return min(5, (level + 3) // 4)
+        return min(9, (level + 1) // 2)
+
+    def level_up_spell_candidates(self):
+        if not self.can_level_up or not self.level_up_spell_choice_limit:
+            return []
+        max_spell_level = self.max_spell_level_for_level(self.level + 1)
+        candidates = {
+            SPELL_LIBRARY[key]
+            for key in SPELL_LISTS.get(self.char_class, ())
+            if key in SPELL_LIBRARY
+            and SPELL_LIBRARY[key].level <= max_spell_level
+            and SPELL_LIBRARY[key] not in self.known_spells
+        }
+        return sorted(candidates, key=lambda spell: (spell.level, spell.name.casefold()))
 
     def prepare_spells(self, spells):
         """Replace the complete list of ordinary prepared spells atomically."""
@@ -906,9 +937,7 @@ class Character(TemporaryEffectMixin):
                 raise ValueError("Only known level 1+ spells can be prepared")
             if spell in self.always_prepared_spells:
                 raise ValueError("This spell is already always prepared")
-            max_level = (min(5, (self.level + 3) // 4)
-                         if self.char_class in ("Paladin", "Ranger")
-                         else min(9, (self.level + 1) // 2))
+            max_level = self.max_spell_level_for_level(self.level)
             if spell.level > max_level:
                 raise ValueError("Spell level is too high for this character")
         removed = sum(spell not in spells for spell in self.prepared_spells)
@@ -945,6 +974,8 @@ class Character(TemporaryEffectMixin):
                 and spell not in self.prepared_spells
                 and spell not in self.always_prepared_spells):
             return False
+        if spell.level == 0:
+            return True
         spell_level = spell.level
         return self.spell_slots.get(spell_level, 0) > 0
         
@@ -964,7 +995,8 @@ class Character(TemporaryEffectMixin):
         result = spell.cast(self, target, **options)
         for item in materials:
             self.remove_item(item)
-        self.spell_slots[spell.level] -= 1
+        if spell.level > 0:
+            self.spell_slots[spell.level] -= 1
         return True, result
         
     # --- Barbarian Rage -------------------------------------------------
