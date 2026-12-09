@@ -41,7 +41,11 @@ def build_mere_haunted_dialog(host) -> Dialog:
             dialog.set_lines([("Narrador", f"Erro ao carregar a batalha: {e}")])
             return None
 
-        combat = Combat(host.window, host.party, mapa, [Zombie() for _ in range(10)])
+        try:
+            combat = Combat(host.window, host.party, mapa, [Zombie() for _ in range(10)])
+        except ValueError as e:
+            dialog.set_lines([("Narrador", f"Erro ao preparar o combate: {e}")])
+            return None
         result = combat.run(host)
 
         if result == "victory":

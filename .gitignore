@@ -22,6 +22,8 @@ test_*.py
 !test_spell_components.py
 !test_combat_invisibility.py
 !test_character_creation.py
+!test_map_encounters.py
+!test_monster_damage.py
 *_test.py
 savegame.json
 savegame_[2-4].json

@@ -39,6 +39,7 @@ from screens import Screen, Transition, NONE
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png"
+TAVERN_MUSIC = Path(__file__).resolve().parent / "Resources" / "Music" / "177_Tavern_Music.mp3"
 NPC_PORTRAITS = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
 DIALOGUE_PORTRAIT = pygame.Rect(145, 210, 165, 165)
 
@@ -313,6 +314,7 @@ def build_aveline_dialog(ctx) -> Dialog:
 # ---------------------------------------------------------------------------
 class TavernScreen(Screen):
     tag = "tavern"
+    music_file = TAVERN_MUSIC
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -383,6 +385,7 @@ def ctx_aveline_intro(ctx):
 # ---------------------------------------------------------------------------
 class BoardScreen(Screen):
     tag = "board"
+    music_file = TAVERN_MUSIC
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -545,6 +548,7 @@ class BoardScreen(Screen):
 # ---------------------------------------------------------------------------
 class RecruitDetailsScreen(Screen):
     tag = "recruit_details"
+    music_file = TAVERN_MUSIC
 
     def __init__(self, ctx, entry):
         super().__init__(ctx)

@@ -29,6 +29,9 @@ class DialogScreen(Screen):
         self.dialog = dialog
         if tag is not None:
             self.tag = tag
+        if tag in ("theron", "aveline"):
+            from tavern import TAVERN_MUSIC
+            self.music_file = TAVERN_MUSIC
         # Ensure Dialog has the attribute callbacks can write to.
         if not hasattr(dialog, "pending_transition"):
             dialog.pending_transition = None

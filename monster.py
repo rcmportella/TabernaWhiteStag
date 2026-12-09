@@ -7,7 +7,7 @@ import pygame
 import dice
 import random
 from dataclasses import dataclass
-from effects import Condition, TemporaryEffectMixin
+from effects import Condition, TemporaryEffectMixin, apply_damage
 
 CREATURE_TYPES = frozenset((
     "aberration", "beast", "celestial", "construct", "dragon", "elemental",
@@ -133,17 +133,48 @@ class MonsterAbility:
             raise ValueError("Ability parameters must be a dictionary")
 
 
+@dataclass(frozen=True)
+class MonsterAction:
+    """One decision produced by a monster strategy."""
+
+    kind: str
+    target: object | None = None
+    ability: MonsterAbility | None = None
+    attack: MonsterAttack | None = None
+
+    def __post_init__(self):
+        if self.kind not in {"ability", "attack", "move", "wait"}:
+            raise ValueError(f"Unknown monster action kind: {self.kind}")
+        if self.kind == "ability" and not isinstance(self.ability, MonsterAbility):
+            raise ValueError("Ability actions require a MonsterAbility")
+        if self.kind == "attack" and not isinstance(self.attack, MonsterAttack):
+            raise ValueError("Attack actions require a MonsterAttack")
+
+
 class Monster(TemporaryEffectMixin):
     """
     Generic monster/enemy following D20 rules
     """
+
+    @staticmethod
+    def _damage_types(types):
+        if isinstance(types, str):
+            raise TypeError("Damage types must be a collection of names")
+        result = set()
+        for kind in types:
+            if not isinstance(kind, str) or not kind.strip():
+                raise ValueError("Damage types must be non-empty strings")
+            result.add(kind.strip().casefold())
+        return frozenset(result)
     
     def __init__(self, name, hit_dice="1d8", armor_class=10, 
                  attack_bonus=0, damage="1d6", 
                  special_abilities=None, treasure=None, creature_type=None,
                  image_name="monstro.png", initiative_bonus=0,
-                 size="Medium", challenge_rating=0, experience_points=None, speed=30,
-                 attacks=None, attacks_per_action=1, abilities=None):
+                 size="Medium", challenge_rating: int | str = 0, experience_points=None, speed=30,
+                 attacks=None, attacks_per_action=1, abilities=None,
+                 damage_vulnerabilities=(), damage_immunities=(),
+                 condition_immunities=Condition.NONE):
         if creature_type is not None and (
                 not isinstance(creature_type, str) or creature_type not in CREATURE_TYPES):
             raise ValueError(f"Unknown creature type: {creature_type}")
@@ -151,6 +182,11 @@ class Monster(TemporaryEffectMixin):
             raise ValueError(f"Unknown creature size: {size!r}. "
                              f"Expected one of {sorted(CREATURE_SIZES)}")
         self.name = name
+        self.damage_vulnerabilities = self._damage_types(damage_vulnerabilities)
+        self.damage_immunities = self._damage_types(damage_immunities)
+        if not isinstance(condition_immunities, Condition):
+            raise TypeError("Condition immunities must be a Condition")
+        self.condition_immunities = condition_immunities
         self.creature_type = creature_type
         self.size = size
         self.hit_dice = hit_dice
@@ -253,6 +289,11 @@ class Monster(TemporaryEffectMixin):
     def get_armor_class(self):
         """Retorna a Classe de Armadura do monstro."""
         return self.armor_class + self.get_effect_modifier("armor_class")
+
+    def get_ability_modifier(self, ability):
+        """Get a monster's ability modifier by ability name."""
+        score = getattr(self, ability.lower(), 10)
+        return dice.modifier(score)
             
     def select_attack(self, distance_ft=5):
         """Choose the best available attack for the current distance."""
@@ -297,7 +338,7 @@ class Monster(TemporaryEffectMixin):
                 monster_attack.damage,
                 monster_attack.damage_modifier,
             )
-            target.take_damage(damage_dealt)
+            damage_dealt = apply_damage(target, damage_dealt, monster_attack.damage_type)
             return (
                 True,
                 attack_roll,
@@ -314,9 +355,9 @@ class Monster(TemporaryEffectMixin):
                 f"{self.name} misses {target.name} with {monster_attack.name}!",
             )
 
-    def attack_action(self, target, distance_ft=5):
+    def attack_action(self, target, distance_ft=5, monster_attack=None):
         """Perform this monster's normal action, including multiple attacks."""
-        monster_attack = self.select_attack(distance_ft)
+        monster_attack = monster_attack or self.select_attack(distance_ft)
         if monster_attack is None:
             return False, 0, 0, f"{target.name} is out of {self.name}'s range."
 
@@ -403,6 +444,51 @@ class Monster(TemporaryEffectMixin):
             return None
         return max(usable, key=lambda ability: ability.priority)
 
+    def choose_action(self, target=None, distance_ft=0):
+        """Choose this monster's next combat action.
+
+        Subclasses can override this method to implement species-specific
+        targeting and action priorities.
+        """
+        ability = self.choose_ability(target, distance_ft)
+        if ability is not None:
+            return MonsterAction(
+                kind="ability",
+                target=target,
+                ability=ability,
+            )
+
+        attack = self.select_attack(distance_ft)
+        if attack is not None:
+            return MonsterAction(
+                kind="attack",
+                target=target,
+                attack=attack,
+            )
+
+        return MonsterAction(kind="move", target=target)
+
+    def choose_target(self, targets):
+        """Choose the preferred target from a list of combatants or entities."""
+        if not targets:
+            return None
+        positioned = [
+            target for target in targets
+            if hasattr(target, "x") and hasattr(target, "y")
+        ]
+        if positioned:
+            reference = positioned[0]
+            return min(
+                positioned,
+                key=lambda target: abs(target.x - reference.x)
+                + abs(target.y - reference.y),
+            )
+        return targets[0]
+
+    def chose_action(self, target=None, distance_ft=0):
+        """Backward-compatible spelling alias for choose_action."""
+        return self.choose_action(target, distance_ft)
+
     def use_ability(self, ability, target=None, distance_ft=0):
         """Execute a registered ability through the reusable effect dispatcher."""
         if not isinstance(ability, MonsterAbility):
@@ -412,7 +498,68 @@ class Monster(TemporaryEffectMixin):
             return False, f"{self.name} não pode usar {ability.name} agora."
 
         parameters = ability.parameters or {}
-        if ability.effect == "invisibility":
+        if ability.effect == "mage_armor":
+            if self.has_temporary_effect("mage_armor"):
+                return False, f"{self.name} já está protegido por Mage Armor."
+            duration = parameters.get("duration_rounds", 600)
+            self.add_temporary_effect(
+                "mage_armor",
+                duration,
+                modifiers={"armor_class": 0},
+            )
+            message = f"{self.name} conjura Mage Armor."
+        elif ability.effect == "false_life":
+            temporary_hp = dice.d4() + 4
+            self.add_temporary_effect(
+                "false_life",
+                parameters.get("duration_rounds", 10),
+                temporary_hp=temporary_hp,
+            )
+            message = f"{self.name} conjura False Life e ganha {temporary_hp} PV temporários."
+        elif ability.effect == "shield":
+            self.add_temporary_effect(
+                "shield",
+                parameters.get("duration_rounds", 1),
+                modifiers={"armor_class": 5},
+            )
+            message = f"{self.name} conjura Shield e ganha +5 de CA."
+        elif ability.effect == "chill_touch":
+            if target is None:
+                return False, f"{ability.name} precisa de um alvo."
+            damage = dice.d8()
+            damage = apply_damage(target, damage, "necrotic")
+            message = f"{ability.name} de {self.name} atinge {target.name} causando {damage} dano necrótico."
+        elif ability.effect == "toll_the_dead":
+            if target is None:
+                return False, f"{ability.name} precisa de um alvo."
+            damage = dice.d12() if target.current_hp < target.max_hp else dice.d8()
+            damage = apply_damage(target, damage, "necrotic")
+            message = f"{ability.name} de {self.name} atinge {target.name} causando {damage} dano necrótico."
+        elif ability.effect == "ray_of_sickness":
+            if target is None:
+                return False, f"{ability.name} precisa de um alvo."
+            dc = parameters.get("dc", 13)
+            save_roll = target.saving_throw_against_magic("fortitude")
+            damage = dice.d8() + dice.d8()
+            if save_roll >= dc:
+                damage //= 2
+            else:
+                target.add_condition("Poisoned", duration_rounds=1)
+            damage = apply_damage(target, damage, "poison")
+            message = f"{self.name} conjura Ray of Sickness em {target.name} causando {damage} dano de veneno."
+        elif ability.effect == "blindness":
+            if target is None:
+                return False, f"{ability.name} precisa de um alvo."
+            dc = parameters.get("dc", 13)
+            save_roll = target.saving_throw_against_magic("fortitude")
+            if save_roll >= dc:
+                message = f"{target.name} resiste a {ability.name}."
+            else:
+                target.add_condition("Blinded", duration_rounds=1)
+                message = f"{target.name} fica Blinded por causa de {ability.name}."
+        elif ability.effect == "misty_step":
+            message = f"{self.name} conjura Misty Step e desaparece em névoa prateada."
+        elif ability.effect == "invisibility":
             duration = parameters.get("duration_rounds", 10)
             self.add_temporary_effect(
                 "invisibility",
@@ -436,8 +583,10 @@ class Monster(TemporaryEffectMixin):
                 message = f"{target.name} resiste a {ability.name}."
             else:
                 duration = parameters.get("duration_rounds", 1)
-                target.add_condition(condition, duration_rounds=duration)
-                message = f"{target.name} fica {condition} por causa de {ability.name}."
+                if target.add_condition(condition, duration_rounds=duration):
+                    message = f"{target.name} fica {condition} por causa de {ability.name}."
+                else:
+                    message = f"{target.name} é imune a {condition}."
         elif ability.effect == "shape_shift":
             form = parameters.get("form", "true")
             speed = parameters.get("speeds", {}).get(form)
@@ -683,24 +832,65 @@ class Orc(Monster):
         self.fortitude_save = 3
 
 
+SKELETON_LOADOUTS = {
+    "shortsword": MonsterAttack("Shortsword", "1d6", "piercing",
+                                proficiency_bonus=2, ability_modifier=3),
+    "shortbow": MonsterAttack("Shortbow", "1d6", "piercing", range_ft=80,
+                             proficiency_bonus=2, ability_modifier=3, ranged=True),
+    "longsword": MonsterAttack("Longsword", "1d8", "slashing",
+                              proficiency_bonus=2, ability_modifier=3),
+}
+
+
 class Skeleton(Monster):
+    """Undead warrior."""
+    def __init__(self, *, name="Skeleton", weapon="shortsword", shield=False,
+                 image_name="Skeleton.png"):
+        if weapon not in SKELETON_LOADOUTS:
+            raise ValueError(f"Unknown skeleton weapon: {weapon}")
+        if type(shield) is not bool:
+            raise TypeError("shield must be a boolean")
+        self.weapon = weapon
+        self.shield = shield
+        attack = SKELETON_LOADOUTS[weapon]
+        super().__init__(
+            name=name,
+            hit_dice="2d8+4",
+            armor_class=14 + (2 if shield else 0),
+            attacks=[attack],
+            creature_type="undead",
+            special_abilities=["Immune to charm, fear and poison; vulnerable to bludgeoning."],
+            treasure=[],
+            image_name=image_name,
+            initiative_bonus=3,
+            size="Medium",
+            challenge_rating="1/4",
+            speed=30,
+            damage_vulnerabilities=("bludgeoning",),
+            damage_immunities=("poison",),
+            condition_immunities=Condition.CHARMED | Condition.FRIGHTENED | Condition.POISONED,
+        )
+        self.reflex_save = 3
+        self.will_save = -2
+
+class Skeleton_Archer(Skeleton):
     """Undead warrior"""
     def __init__(self):
         super().__init__(
-            name="Skeleton",
-            hit_dice="1d12",
-            armor_class=13,
-            attack_bonus=2,
-            damage="1d6+1",
-            creature_type="undead",
-            special_abilities=["Undead: immune to mind-affecting"],
-            treasure=[],
-            image_name="skeleton.png",
-            initiative_bonus=2,
-            size="Medium",
-            challenge_rating="1/4",
+            name="Skeleton Archer",
+            weapon="shortbow",
+            image_name="Skeleton_Archer.png"
         )
-        self.will_save = -2
+
+class Skeleton_Knight(Skeleton):
+    """Undead warrior"""
+    def __init__(self):
+        super().__init__(
+            name="Skeleton Knight",
+            weapon="longsword",
+            shield=True,
+            image_name="Skeleton_Knight.png"
+        )
 
 
 class Ogre(Monster):
@@ -750,11 +940,11 @@ class Dragon(Monster):
         
         if save_roll >= 19:
             damage = damage // 2
+        damage = apply_damage(target, damage, "fire")
+        if save_roll >= 19:
             result = f"{target.name} dodges! Takes {damage} fire damage (halved)."
         else:
             result = f"{target.name} is burned! Takes {damage} fire damage!"
-            
-        target.take_damage(damage)
         return f"{self.name} breathes fire! {result}"
 
 
@@ -850,6 +1040,240 @@ class GiantRat(Monster):
         self.will_save = 0            # Sabedoria +0
 
 
+class MalacharVane(Monster):
+    """Level 3 human necromancer with defensive and anti-divine tactics."""
+
+    def __init__(self):
+        dagger = MonsterAttack(
+            "Dagger",
+            "1d4",
+            "piercing",
+            range_ft=5,
+            proficiency_bonus=2,
+            ability_modifier=2,
+        )
+        abilities = [
+            MonsterAbility(
+                "Mage Armor",
+                "mage_armor",
+                action_type="action",
+                target_type="self",
+                range_ft=0,
+                priority=130,
+                max_uses=1,
+                cooldown_rounds=600,
+                parameters={"duration_rounds": 600},
+            ),
+            MonsterAbility(
+                "False Life",
+                "false_life",
+                action_type="action",
+                target_type="self",
+                range_ft=0,
+                priority=120,
+                max_uses=1,
+                parameters={"duration_rounds": 10},
+            ),
+            MonsterAbility(
+                "Shield",
+                "shield",
+                action_type="reaction",
+                target_type="self",
+                range_ft=0,
+                priority=110,
+                max_uses=1,
+                parameters={"duration_rounds": 1},
+            ),
+            MonsterAbility(
+                "Misty Step",
+                "misty_step",
+                action_type="bonus_action",
+                target_type="self",
+                range_ft=0,
+                priority=105,
+                max_uses=1,
+            ),
+            MonsterAbility(
+                "Blindness/Deafness",
+                "blindness",
+                action_type="action",
+                target_type="enemy",
+                range_ft=60,
+                priority=100,
+                max_uses=1,
+                parameters={"dc": 13, "condition": "Blinded"},
+            ),
+            MonsterAbility(
+                "Ray of Sickness",
+                "ray_of_sickness",
+                action_type="action",
+                target_type="enemy",
+                range_ft=60,
+                priority=95,
+                max_uses=1,
+                parameters={"dc": 13},
+            ),
+            MonsterAbility(
+                "Chill Touch",
+                "chill_touch",
+                action_type="action",
+                target_type="enemy",
+                range_ft=120,
+                priority=85,
+            ),
+            MonsterAbility(
+                "Toll the Dead",
+                "toll_the_dead",
+                action_type="action",
+                target_type="enemy",
+                range_ft=60,
+                priority=80,
+            ),
+        ]
+        super().__init__(
+            name="Malachar Vane",
+            hit_dice="3d6",
+            armor_class=15,
+            creature_type="humanoid",
+            special_abilities=[
+                "Grim Harvest: recovers HP when killing with leveled necromancy.",
+                "Necromancy Savant.",
+                "Spellcasting: Intelligence 16.",
+            ],
+            treasure=["Spellbook", "Arcane focus"],
+            image_name="malachar_vane.png",
+            initiative_bonus=2,
+            size="Medium",
+            challenge_rating="3",
+            experience_points=700,
+            speed=30,
+            attacks=[dagger],
+            attacks_per_action=1,
+            abilities=abilities,
+        )
+        self.max_hp = 20
+        self.current_hp = 20
+        self.strength = 8
+        self.dexterity = 14
+        self.constitution = 14
+        self.intelligence = 16
+        self.wisdom = 10
+        self.charisma = 10
+        self.fortitude_save = 2
+        self.reflex_save = 2
+        self.will_save = 2
+        self.level = 3
+        self.spellcasting_ability = "intelligence"
+        self.spell_save_dc = 13
+        self.spell_attack_bonus = 5
+        self.spell_slots = {1: 4, 2: 2}
+        self.prepared_spells = [
+            "mage_armor",
+            "shield",
+            "false_life",
+            "ray_of_sickness",
+            "blindness_deafness",
+            "misty_step",
+        ]
+        self.known_spells = list(self.prepared_spells) + [
+            "chill_touch",
+            "toll_the_dead",
+        ]
+
+    def choose_target(self, targets):
+        """Prefer clerics and paladins, especially for offensive spells."""
+        if not targets:
+            return None
+        divine_classes = {"Cleric", "Paladin"}
+
+        def divine_priority(target):
+            entity = getattr(target, "entity", target)
+            char_class = getattr(entity, "char_class", "")
+            return 0 if char_class in divine_classes else 1
+
+        return min(targets, key=lambda target: (
+            divine_priority(target),
+            getattr(target, "x", 0),
+            getattr(target, "y", 0),
+        ))
+
+    def choose_action(self, target=None, distance_ft=0):
+        mage_armor = next(
+            (ability for ability in self.abilities
+             if ability.name == "Mage Armor"),
+            None,
+        )
+        if (mage_armor is not None
+                and not self.has_temporary_effect("mage_armor")
+                and self.can_use_ability(mage_armor, target, distance_ft)):
+            return MonsterAction("ability", target, mage_armor)
+
+        false_life = next(
+            (ability for ability in self.abilities
+             if ability.name == "False Life"),
+            None,
+        )
+        if (false_life is not None
+                and self.temporary_hp == 0
+                and self.can_use_ability(false_life, target, distance_ft)):
+            return MonsterAction("ability", target, false_life)
+
+        shield = next(
+            (ability for ability in self.abilities
+             if ability.name == "Shield"),
+            None,
+        )
+        if (shield is not None
+                and self.current_hp <= self.max_hp // 3
+                and self.can_use_ability(shield, target, distance_ft)):
+            return MonsterAction("ability", target, shield)
+
+        if distance_ft <= 5:
+            misty_step = next(
+                (ability for ability in self.abilities
+                 if ability.name == "Misty Step"),
+                None,
+            )
+            if (misty_step is not None
+                    and self.can_use_ability(misty_step, target, distance_ft)):
+                return MonsterAction("ability", target, misty_step)
+
+        entity = getattr(target, "entity", target)
+        is_divine_target = getattr(entity, "char_class", "") in {
+            "Cleric",
+            "Paladin",
+        }
+        offensive_priority = [
+            "Blindness/Deafness",
+            "Ray of Sickness",
+            "Toll the Dead",
+            "Chill Touch",
+        ]
+        if not is_divine_target:
+            offensive_priority = [
+                "Ray of Sickness",
+                "Blindness/Deafness",
+                "Toll the Dead",
+                "Chill Touch",
+            ]
+
+        for name in offensive_priority:
+            ability = next(
+                (candidate for candidate in self.abilities
+                 if candidate.name == name),
+                None,
+            )
+            if (ability is not None
+                    and ability.action_type == "action"
+                    and self.can_use_ability(ability, target, distance_ft)):
+                return MonsterAction("ability", target, ability)
+
+        attack = self.select_attack(distance_ft)
+        if attack is not None:
+            return MonsterAction("attack", target, attack=attack)
+        return MonsterAction("move", target)
+
+
 class Quasit(Monster):
     """Tiny fiend demon from the SRD 5.2.1."""
 
@@ -919,6 +1343,8 @@ class Quasit(Monster):
             speed=40,
             attacks=[rend],
             abilities=abilities,
+            damage_immunities=("poison",),
+            condition_immunities=Condition.POISONED,
         )
         self.fortitude_save = 0
         self.reflex_save = 3
@@ -944,18 +1370,23 @@ class Quasit(Monster):
         save_roll = target.saving_throw("will")
         if save_roll >= 10:
             return False, f"{target.name} resists the Quasit's Scare."
-        target.add_condition("Frightened", duration_rounds=1)
-        return True, f"{target.name} is Frightened by the Quasit."
+        if target.add_condition("Frightened", duration_rounds=1):
+            return True, f"{target.name} is Frightened by the Quasit."
+        return True, f"{target.name} is immune to being Frightened."
 
 
 # Monster factory
 MONSTER_TYPES = {
     'goblin': Goblin,
     'goblin_archer': GoblinArcher,
+    'goblin_warrior': GoblinWarrior,
     'goblin_boss': GoblinBoss,
     'goblin_shaman': GoblinShaman,
+    'malachar_vane': MalacharVane,
     'orc': Orc,
     'skeleton': Skeleton,
+    'skeleton_archer': Skeleton_Archer,
+    'skeleton_knight': Skeleton_Knight,
     'ogre': Ogre,
     'dragon': Dragon,
     'giant_spider': GiantSpider,
@@ -963,6 +1394,9 @@ MONSTER_TYPES = {
     'troll': Troll,
     'giant_rat': GiantRat,
     'quasit': Quasit,
+    'malachar_vane': MalacharVane,
+    'malachar': MalacharVane,
+    'necromancer': MalacharVane,
 }
 
 

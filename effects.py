@@ -21,6 +21,21 @@ class Condition(Flag):
     DEAD = auto()
 
 
+def apply_damage(target, damage, damage_type):
+    """Apply typed damage and return the amount after the target's affinities."""
+    if type(damage) is not int or damage < 0:
+        raise ValueError("Damage must be a non-negative integer")
+    if not isinstance(damage_type, str) or not damage_type.strip():
+        raise ValueError("A damage type is required")
+    damage_type = damage_type.strip().casefold()
+    if damage_type in getattr(target, "damage_immunities", ()):
+        damage = 0
+    elif damage_type in getattr(target, "damage_vulnerabilities", ()):
+        damage *= 2
+    target.take_damage(damage)
+    return damage
+
+
 class TemporaryEffectMixin:
     """Track timed spell effects and keep their numeric modifiers reversible."""
 
@@ -48,6 +63,9 @@ class TemporaryEffectMixin:
 
     def add_condition(self, condition, duration_rounds=None):
         condition = self._condition_from_name(condition)
+        condition &= ~getattr(self, "condition_immunities", Condition.NONE)
+        if condition == Condition.NONE:
+            return False
         if condition is Condition.FRIGHTENED and self.has_effect_tag("fear_immunity"):
             return False
         if condition & (Condition.INCAPACITATED | Condition.UNCONSCIOUS |
@@ -78,8 +96,10 @@ class TemporaryEffectMixin:
             raise ValueError("Temporary HP must be a non-negative integer")
 
         self.remove_temporary_effect(name)
+        immunities = getattr(self, "condition_immunities", Condition.NONE)
         parsed_conditions = tuple(
-            self._condition_from_name(condition) for condition in conditions
+            self._condition_from_name(condition) & ~immunities
+            for condition in conditions
         )
         if any(condition & (Condition.INCAPACITATED | Condition.UNCONSCIOUS |
                             Condition.PARALYZED | Condition.STUNNED |

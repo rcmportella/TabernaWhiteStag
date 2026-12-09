@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, TYPE_CHECKING
 
 import dice
+from effects import apply_damage
 
 if TYPE_CHECKING:
     from character import Character
@@ -263,7 +264,7 @@ class HolyWater(Equipment):
             raise ValueError(f"Creature type is not defined for {target.name}")
         if target.creature_type in ("undead", "fiend"):
             damage = dice.d8(2)
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "radiant")
             result = f"{target.name} takes {damage} radiant damage from {self.name}."
         else:
             result = f"{self.name} has no effect on {target.name}."

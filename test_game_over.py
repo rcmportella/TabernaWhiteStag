@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -18,6 +19,7 @@ from adapters import DialogScreen
 from character import Character
 from character_creation import RESULT_NEXT
 from combat import Combat
+from guluvia import HOMECOMING_MUSIC, OutsideScreen, PlazaScreen
 from main import GameOverScreen, TitleScreen
 from monster import GiantRat
 from party import Party
@@ -25,11 +27,97 @@ from quests import QuestJournal
 from savegame import GameState, save_game, slot_path
 from save_slots import SLOT_BUTTONS, SLOT_CANCEL
 from screens import Screen, ScreenManager, Transition
+from tavern import BoardScreen, RecruitDetailsScreen, TavernScreen
 from tilemap import TileMap
 
 
 def click(rect):
     return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center)
+
+
+class ScreenMusicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        cls.window = pygame.display.set_mode((100, 100))
+
+    @classmethod
+    def tearDownClass(cls):
+        pygame.quit()
+
+    def setUp(self):
+        self.ctx = SimpleNamespace(window=self.window, map_message="")
+        self.manager = ScreenManager(self.window, self.ctx)
+
+    def test_music_follows_top_screen_without_restarting_between_maps(self):
+        with patch("screens.pygame.mixer.music") as music:
+            self.manager.push(OutsideScreen(self.ctx))
+            music.load.assert_called_once_with(str(HOMECOMING_MUSIC))
+            music.play.assert_called_once_with(loops=-1)
+
+            self.manager.replace(PlazaScreen(self.ctx))
+            self.manager.replace(OutsideScreen(self.ctx))
+            music.load.assert_called_once()
+            music.play.assert_called_once()
+            music.stop.assert_not_called()
+
+            self.manager.push(Screen(self.ctx))
+            music.stop.assert_called_once()
+            self.manager.pop()
+            self.assertEqual(music.load.call_count, 2)
+            self.assertEqual(music.play.call_count, 2)
+            music.play.assert_called_with(loops=-1)
+
+            self.manager.replace(Screen(self.ctx))
+            self.assertEqual(music.stop.call_count, 2)
+
+    def test_music_starts_on_root_and_stops_when_run_ends(self):
+        quit_event = pygame.event.Event(pygame.QUIT)
+        with patch("screens.pygame.mixer.music") as music, \
+                patch("pygame.event.get", return_value=[quit_event]), \
+                patch("pygame.display.flip"):
+            self.manager.run(PlazaScreen(self.ctx))
+
+        music.load.assert_called_once_with(str(HOMECOMING_MUSIC))
+        music.play.assert_called_once_with(loops=-1)
+        music.stop.assert_called_once()
+
+    def test_tavern_music_continues_across_requested_screens_and_dialogs(self):
+        tavern_music = Path(__file__).resolve().parent / "Resources" / "Music" / "177_Tavern_Music.mp3"
+        with patch("screens.pygame.mixer.music") as music:
+            self.manager.push(TitleScreen(self.ctx))
+            music.load.assert_called_once_with(str(tavern_music))
+            music.play.assert_called_once_with(loops=-1)
+
+            tavern_screen = TavernScreen(self.ctx)
+            self.manager.replace(tavern_screen)
+            self.manager.push(BoardScreen(self.ctx))
+            self.manager.push(RecruitDetailsScreen(self.ctx, (object(), "recruit")))
+            self.manager.pop()
+            self.manager.pop()
+            for name in ("theron", "aveline"):
+                dialog = Mock(open=True)
+                with patch.dict("guluvia.DIALOG_FACTORIES", {name: Mock(return_value=dialog)}):
+                    self.manager._apply(tavern_screen._open_dialog(name))
+                self.manager.pop()
+
+            music.load.assert_called_once()
+            music.play.assert_called_once()
+            music.stop.assert_not_called()
+
+            self.manager.replace(OutsideScreen(self.ctx))
+            music.load.assert_called_with(str(HOMECOMING_MUSIC))
+            self.assertEqual(music.play.call_count, 2)
+            self.manager.replace(GameOverScreen(self.ctx))
+            music.stop.assert_called_once()
+
+    def test_other_dialogs_do_not_play_tavern_music(self):
+        with patch("screens.pygame.mixer.music") as music:
+            self.manager.push(TavernScreen(self.ctx))
+            self.manager.push(DialogScreen(self.ctx, Mock(open=True), tag="edrick"))
+            music.stop.assert_called_once()
+            self.manager.pop()
+            self.assertEqual(music.play.call_count, 2)
 
 
 class GameOverTests(unittest.TestCase):

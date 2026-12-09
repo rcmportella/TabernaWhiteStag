@@ -17,6 +17,7 @@ chain in ``Tavern`` with this single stack is the whole point of the refactor.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 import pygame
@@ -76,12 +77,16 @@ class Screen:
     a dialog deep in the stack can say "go back to the plaza" without knowing
     how many screens are above it.
 
+    ``music_file`` is looped while this screen is on top. Screens sharing the
+    same file keep it playing across transitions.
+
     ``ctx`` is the shared ``GameContext`` (party, hero, portraits, save slot,
     quest flags, etc.). Per-screen UI state (scroll position, selected item,
     draft spell list) lives on the Screen instance, not on ctx — that way it
     disappears cleanly when the screen is popped.
     """
     tag: Optional[str] = None
+    music_file: Optional[Path] = None
 
     def __init__(self, ctx):
         self.ctx = ctx
@@ -119,6 +124,7 @@ class ScreenManager:
         self.clock = pygame.time.Clock()
         self.running = True
         self._pending_transition: Optional[Transition] = None
+        self._music_file: Optional[Path] = None
 
     @property
     def top(self) -> Optional[Screen]:
@@ -158,6 +164,17 @@ class ScreenManager:
         transition = self._pending_transition
         self._pending_transition = None
         return transition
+
+    def _sync_music(self) -> None:
+        music_file = self.top.music_file if self.top is not None else None
+        if music_file == self._music_file:
+            return
+        if music_file is None:
+            pygame.mixer.music.stop()
+        else:
+            pygame.mixer.music.load(str(music_file))
+            pygame.mixer.music.play(loops=-1)
+        self._music_file = music_file
 
     def _apply(self, t: Transition) -> None:
         if t.kind == "none":
@@ -204,10 +221,13 @@ class ScreenManager:
             self.stack.append(t.screen)
             t.screen.on_enter()
 
+        self._sync_music()
+
     def run(self, root: Screen) -> None:
         """Main loop. Returns when the root is popped or ``quit()`` is called."""
         self.stack.append(root)
         root.on_enter()
+        self._sync_music()
         while self.running and self.stack:
             pending = self._take_pending_transition()
             if pending is not None:
@@ -247,3 +267,4 @@ class ScreenManager:
             pygame.display.flip()
         while self.stack:
             self.stack.pop().on_leave()
+        self._sync_music()

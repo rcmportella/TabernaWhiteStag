@@ -86,7 +86,11 @@ def _enter_basement(dialog):
         dialog.set_lines([("Edrick", f"Erro ao carregar o porão: {e}")])
         return None
 
-    combat = Combat(host.window, host.party, mapa, [GiantRat() for _ in range(8)])
+    try:
+        combat = Combat(host.window, host.party, mapa, [GiantRat() for _ in range(8)])
+    except ValueError as e:
+        dialog.set_lines([("Edrick", f"Erro ao preparar o combate: {e}")])
+        return None
     result = combat.run(host)
 
     if result == "victory":

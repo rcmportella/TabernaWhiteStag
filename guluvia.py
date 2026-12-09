@@ -29,6 +29,7 @@ from screens import Screen, Transition, NONE
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
+HOMECOMING_MUSIC = Path(__file__).resolve().parent / "Resources" / "Music" / "397_Homecoming.mp3"
 MAP_SIZE = (1536, 1024)
 COUNTY_SIZE = (1024, 1536)
 
@@ -191,6 +192,7 @@ class OutsideScreen(MapScreen):
     """The streets of Guluvia town. Hotspots lead to the tavern, blacksmith,
     plaza."""
     tag = "outside"
+    music_file = HOMECOMING_MUSIC
     BACKGROUND_FILE = "Guluvia.png"
 
     HOTSPOTS = [
@@ -207,6 +209,7 @@ class PlazaScreen(MapScreen):
     """The plaza of Guluvia. Hotspots lead to Edrick's shop, the market, the
     temple, or out of town to the county map."""
     tag = "plaza"
+    music_file = HOMECOMING_MUSIC
     BACKGROUND_FILE = "PlazadeGuluvia.png"
 
     HOTSPOTS = [

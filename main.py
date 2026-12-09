@@ -54,6 +54,7 @@ BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
 # ---------------------------------------------------------------------------
 class TitleScreen(Screen):
     tag = "title"
+    music_file = tavern.TAVERN_MUSIC
     background_name = "TavernaWhiteStag.png"
     show_title = True
 
@@ -248,6 +249,7 @@ class TitleScreen(Screen):
 
 class GameOverScreen(TitleScreen):
     tag = "game_over"
+    music_file = None
     background_name = "GameOver.png"
     show_title = False
 

@@ -12,9 +12,10 @@ import pygame
 
 import dice
 from character_creation import BUTTON, BUTTON_DISABLED, GOLD, TEXT
-from effects import Condition
+from effects import Condition, apply_damage
 from equipment import Scroll
 from items import describe_spell_materials, spell_materials
+from monster import MONSTER_TYPES
 from party import Party
 from tilemap import TileMap
 from spell import SPELL_LIBRARY, Spell
@@ -133,6 +134,15 @@ class Combat:
         self._roll_initiative()
 
     def _setup_entities(self, monsters):
+        self.tilemap.validate_monster_types()
+        if self.tilemap.monster_types:
+            monsters = []
+            for position in self.tilemap.monster_positions:
+                kind = self.tilemap.monster_types[position]
+                if kind not in MONSTER_TYPES:
+                    raise ValueError(f"Tipo de monstro desconhecido no mapa: {kind!r}")
+                monsters.append(MONSTER_TYPES[kind]())
+
         for i, char in enumerate(self.party.members):
             c = Combatant(char, True, self.tile_size)
             if i < len(self.tilemap.party_positions):
@@ -305,51 +315,120 @@ class Combat:
             self._next_turn()
             return
 
-        target = min(targets, key=lambda t: abs(t.x - monster.x) + abs(t.y - monster.y))
-        dist = abs(target.x - monster.x) + abs(target.y - monster.y)
-
-        ability = (
-            monster.entity.choose_ability(target.entity, dist * FEET_PER_TILE)
-            if hasattr(monster.entity, "choose_ability")
-            else None
+        targets = sorted(
+            targets,
+            key=lambda t: abs(t.x - monster.x) + abs(t.y - monster.y),
         )
-        if ability is not None:
+        target = (
+            monster.entity.choose_target(targets)
+            if hasattr(monster.entity, "choose_target")
+            else targets[0]
+        )
+        if target is None:
+            self._next_turn()
+            return
+        if hasattr(target, "entity") and hasattr(target, "is_player"):
+            selected_target = target
+        else:
+            selected_target = next(
+                (candidate for candidate in targets
+                 if candidate.entity is target),
+                targets[0],
+            )
+            target = selected_target
+        dist = abs(target.x - monster.x) + abs(target.y - monster.y)
+        distance_ft = dist * FEET_PER_TILE
+
+        action = monster.entity.choose_action(
+            target.entity,
+            distance_ft,
+        ) if hasattr(monster.entity, "choose_action") else None
+        fallback_action_target = target.entity
+
+        if action is not None and getattr(action, "kind", None) in {"attack", "move"}:
+            action_target = getattr(action, "target", None)
+            selected_target = next(
+                (candidate for candidate in targets
+                 if candidate.entity is action_target),
+                None,
+            )
+            if selected_target is not None:
+                target = selected_target
+                dist = abs(target.x - monster.x) + abs(target.y - monster.y)
+                distance_ft = dist * FEET_PER_TILE
+
+        consider_fallback_attack = action is None
+        if action is not None and getattr(action, "kind", None) == "ability":
+            action_target = action.target or target.entity
             used, ability_message = monster.entity.use_ability(
-                ability,
-                target.entity,
-                dist * FEET_PER_TILE,
+                action.ability,
+                action_target,
+                distance_ft,
             )
             self.log.append(ability_message)
-            if used and ability.action_type == "action":
+            if used and action.ability.action_type == "action":
                 pygame.time.wait(500)
                 self._next_turn()
                 return
-
-        available_attack = (
-            monster.entity.select_attack(dist * FEET_PER_TILE)
-            if hasattr(monster.entity, "select_attack")
-            else None
-        )
-        if available_attack is not None:
-            _, _, _, msg = monster.entity.attack_action(
-                target.entity, dist * FEET_PER_TILE)
-            self._end_invisibility(monster.entity)
-            self.log.append(msg)
+            action_kind = "attack" if monster.entity.select_attack(distance_ft) is not None else "move"
+            consider_fallback_attack = True
         else:
-            paths = self._get_reachable_paths(monster)
-            if paths:
-                destination = min(
-                    paths,
-                    key=lambda cell: (
-                        abs(target.x - cell[0]) + abs(target.y - cell[1]),
-                        len(paths[cell]),
-                    ),
-                )
-                if not self._move_combatant(monster, paths[destination]):
-                    return
-                self.log.append(f"{monster.entity.name} moveu-se.")
+            action_kind = getattr(action, "kind", None) if action is not None else "move"
+
+        if action_kind == "attack":
+            available_attack = (
+                getattr(action, "attack", None)
+                if action is not None and getattr(action, "kind", None) == "attack"
+                else monster.entity.select_attack(distance_ft)
+            )
+            if available_attack is None:
+                action_kind = "move"
             else:
-                self.log.append(f"{monster.entity.name} está bloqueado.")
+                if action is not None and getattr(action, "kind", None) == "attack":
+                    action_target = getattr(action, "target", None) or fallback_action_target
+                else:
+                    action_target = fallback_action_target
+                _, _, _, msg = monster.entity.attack_action(
+                    action_target,
+                    distance_ft,
+                    monster_attack=available_attack,
+                )
+                self._end_invisibility(monster.entity)
+                self.log.append(msg)
+
+        if action_kind == "move":
+            available_attack = (
+                monster.entity.select_attack(distance_ft)
+                if consider_fallback_attack
+                and hasattr(monster.entity, "select_attack")
+                else None
+            )
+            if available_attack is not None:
+                action_target = fallback_action_target
+                _, _, _, msg = monster.entity.attack_action(
+                    action_target,
+                    distance_ft,
+                    monster_attack=available_attack,
+                )
+                self._end_invisibility(monster.entity)
+                self.log.append(msg)
+            else:
+                paths = self._get_reachable_paths(monster)
+                if paths:
+                    destination = min(
+                        paths,
+                        key=lambda cell: (
+                            abs(target.x - cell[0]) + abs(target.y - cell[1]),
+                            len(paths[cell]),
+                        ),
+                    )
+                    if not self._move_combatant(monster, paths[destination]):
+                        return
+                    self.log.append(f"{monster.entity.name} moveu-se.")
+                else:
+                    self.log.append(f"{monster.entity.name} está bloqueado.")
+        elif action_kind == "wait":
+            self.log.append(f"{monster.entity.name} espera.")
 
         pygame.time.wait(500)
         self._next_turn()
@@ -444,7 +523,8 @@ class Combat:
                 ),
             )
             if hit:
-                target.entity.take_damage(damage)
+                damage = apply_damage(
+                    target.entity, damage, weapon.damage_type if weapon else "bludgeoning")
                 self.log.append(
                     f"{attacker.entity.name} acerta {target.entity.name} "
                     f"com ataque de oportunidade ({roll}, dano: {damage}).")
@@ -756,7 +836,8 @@ class Combat:
         self._end_invisibility(player.entity)
         
         if hit:
-            target.entity.take_damage(dmg)
+            dmg = apply_damage(
+                target.entity, dmg, weapon.damage_type if weapon else "bludgeoning")
             self.log.append(f"{player.entity.name} acerta {target.entity.name} com {attack_roll} (Dano: {dmg}).")
             if (
                 target.entity.is_alive()

@@ -51,9 +51,12 @@ def _enter_combat(dialog):
         return None
 
     monsters = ([GoblinWarrior() for _ in range(2)]
-        + [GoblinArcher() for _ in range(4)])
-
-    combat = Combat(host.window, host.party, mapa, monsters)
+                + [GoblinArcher() for _ in range(4)])
+    try:
+        combat = Combat(host.window, host.party, mapa, monsters)
+    except ValueError as e:
+        dialog.set_lines([("Grick", f"Erro ao preparar o combate: {e}")])
+        return None
     result = combat.run(host)
 
     if result == "victory":
@@ -79,9 +82,12 @@ def _relax(dialog):
         return None
 
     monsters = ([GoblinWarrior() for _ in range(2)]
-        + [GoblinArcher() for _ in range(4)])
-
-    combat = Combat(host.window, host.party, mapa, monsters)
+                + [GoblinArcher() for _ in range(4)])
+    try:
+        combat = Combat(host.window, host.party, mapa, monsters)
+    except ValueError as e:
+        dialog.set_lines([("Grick", f"Erro ao preparar o combate: {e}")])
+        return None
     result = combat.run(host)
 
     if result == "victory":

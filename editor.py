@@ -6,7 +6,7 @@ Modos: [1] Tiles, [2] Armadilhas, [3] Party, [4] Monstros.
 Controles:
     Botão esquerdo  -> pintar / adicionar (conforme o modo)
     Botão direito   -> apagar / remover
-    Clique na paleta-> escolher tile (modo Tiles)
+    Clique na paleta-> escolher tile ou tipo de monstro
     Scroll do mouse -> mover câmera (Vertical/Horizontal) OU rolar paleta (se o mouse estiver sobre ela)
     Page Up/Down    -> rolar a paleta de tiles
     Setas           -> mover câmera
@@ -20,10 +20,11 @@ Controles:
 import os
 import sys
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import pygame
 
+from monster import MONSTER_TYPES
 from tilemap import TileMap, MAX_PARTY, MAX_MONSTERS
 
 # ---------------------------------------------------------------------- #
@@ -197,10 +198,11 @@ def draw_overlays(screen, mapa, camera_x, camera_y, map_view):
             continue
         rect = pygame.Rect(sx, sy, ts, ts)
         pygame.draw.rect(screen, (220, 80, 80), rect, 4)
-        font = pygame.font.SysFont("consolas", 40, bold=True)
-        letter = font.render("M", True, (255, 255, 255))
-        screen.blit(letter, (sx + ts // 2 - letter.get_width() // 2,
-                             sy + ts // 2 - letter.get_height() // 2))
+        font = pygame.font.SysFont("consolas", 12, bold=True)
+        name = mapa.monster_types.get((x, y), "SEM TIPO")
+        for i, part in enumerate(name.split("_")):
+            letter = font.render(part, True, (255, 255, 255))
+            screen.blit(letter, (sx + 5, sy + 5 + i * 14))
 
 
 def main():
@@ -265,6 +267,9 @@ def main():
         return rects
 
     selected_tile = 0
+    monster_choices = list({cls: key for key, cls in reversed(list(MONSTER_TYPES.items()))}.values())
+    monster_choices.sort()
+    selected_monster = monster_choices[0]
     edit_mode = "tiles"
     camera_x = camera_y = 0
 
@@ -289,6 +294,8 @@ def main():
 
     def do_save_as():
         nonlocal current_path
+        if not validate_map():
+            return
         initial_name = os.path.basename(current_path) if current_path else "mapa.json"
         initial_dir = os.path.dirname(current_path) if current_path else "."
         path = ask_save_path(initial_name, initial_dir)
@@ -302,10 +309,21 @@ def main():
     def do_save_quick():
         if current_path is None:
             do_save_as()
-        else:
+        elif validate_map():
             mapa.save(current_path)
             mark_clean()
             print(f"Mapa salvo em {current_path}")
+
+    def validate_map():
+        try:
+            mapa.validate_monster_types()
+            for kind in mapa.monster_types.values():
+                if kind not in MONSTER_TYPES:
+                    raise ValueError(f"Tipo de monstro desconhecido: {kind!r}")
+        except ValueError as exc:
+            messagebox.showerror("Mapa inválido", str(exc), parent=_tk_root())
+            return False
+        return True
 
     def do_open():
         nonlocal current_path
@@ -380,24 +398,34 @@ def main():
                     mapa.traps.clear()
                     mapa.party_positions.clear()
                     mapa.monster_positions.clear()
+                    mapa.monster_types.clear()
                     mark_dirty()
                 elif ev.key == pygame.K_1:
                     edit_mode = "tiles"
+                    palette_scroll_y = 0
                 elif ev.key == pygame.K_2:
                     edit_mode = "traps"
                 elif ev.key == pygame.K_3:
                     edit_mode = "party"
                 elif ev.key == pygame.K_4:
                     edit_mode = "monsters"
+                    palette_scroll_y = 0
                 elif ev.key == pygame.K_PAGEUP:
                     palette_scroll_y = max(0, palette_scroll_y - TILE_SIZE)
                 elif ev.key == pygame.K_PAGEDOWN:
-                    palette_scroll_y = min(max_palette_scroll, palette_scroll_y + TILE_SIZE)
+                    limit = (max(0, len(monster_choices) * 32 - palette_view_height)
+                             if edit_mode == "monsters" else max_palette_scroll)
+                    palette_scroll_y = min(limit, palette_scroll_y + TILE_SIZE)
 
             elif ev.type == pygame.MOUSEBUTTONDOWN:
                 mx, my = ev.pos
                 in_palette = mx < PALETTE_WIDTH and my > HEADER_H
 
+                if edit_mode == "monsters" and in_palette and ev.button == 1:
+                    index = (my - HEADER_H + palette_scroll_y) // 32
+                    if 0 <= index < len(monster_choices):
+                        selected_monster = monster_choices[index]
+                    continue
                 if edit_mode == "tiles" and in_palette:
                     clicked_palette = False
                     for rect, tid in get_palette_rects():
@@ -423,7 +451,7 @@ def main():
                             if mapa.add_party_position(x, y):
                                 mark_dirty()
                         elif edit_mode == "monsters":
-                            if mapa.add_monster_position(x, y):
+                            if mapa.add_monster_position(x, y, selected_monster):
                                 mark_dirty()
                     elif ev.button == 3:
                         if edit_mode == "tiles":
@@ -452,7 +480,9 @@ def main():
                 mx, my = pygame.mouse.get_pos()
                 if mx < PALETTE_WIDTH and my > HEADER_H:
                     # Scroll na paleta
-                    palette_scroll_y = max(0, min(max_palette_scroll, palette_scroll_y - ev.y * 30))
+                    limit = (max(0, len(monster_choices) * 32 - palette_view_height)
+                             if edit_mode == "monsters" else max_palette_scroll)
+                    palette_scroll_y = max(0, min(limit, palette_scroll_y - ev.y * 30))
                 else:
                     # Scroll no mapa
                     camera_y -= ev.y * TILE_SIZE
@@ -515,22 +545,33 @@ def main():
         prev_clip_palette = screen.get_clip()
         screen.set_clip(pygame.Rect(0, HEADER_H, PALETTE_WIDTH, SCREEN_H - HEADER_H))
         
-        for rect, tid in get_palette_rects():
-            if rect.bottom < HEADER_H or rect.top > SCREEN_H:
-                continue # Otimização: não desenha fora da tela
-                
-            img = mapa.tile_images.get(tid)
-            if img:
-                if img.get_size() != (PALETTE_CELL, PALETTE_CELL):
-                    thumb = pygame.transform.scale(img, (PALETTE_CELL, PALETTE_CELL))
+        if edit_mode == "monsters":
+            for i, kind in enumerate(monster_choices):
+                rect = pygame.Rect(4, HEADER_H + i * 32 - palette_scroll_y,
+                                   PALETTE_WIDTH - 8, 30)
+                if rect.bottom < HEADER_H or rect.top > SCREEN_H:
+                    continue
+                color = (100, 80, 35) if kind == selected_monster else (55, 55, 65)
+                pygame.draw.rect(screen, color, rect)
+                screen.blit(font.render(kind, True, (255, 255, 255)),
+                            (rect.left + 5, rect.top + 7))
+        else:
+            for rect, tid in get_palette_rects():
+                if rect.bottom < HEADER_H or rect.top > SCREEN_H:
+                    continue # Otimização: não desenha fora da tela
+
+                img = mapa.tile_images.get(tid)
+                if img:
+                    if img.get_size() != (PALETTE_CELL, PALETTE_CELL):
+                        thumb = pygame.transform.scale(img, (PALETTE_CELL, PALETTE_CELL))
+                    else:
+                        thumb = img
+                    screen.blit(thumb, rect.topleft)
                 else:
-                    thumb = img
-                screen.blit(thumb, rect.topleft)
-            else:
-                pygame.draw.rect(screen, (80, 20, 20), rect)
-                
-            border_color = (245, 179, 1) if tid == selected_tile else (70, 70, 80)
-            pygame.draw.rect(screen, border_color, rect, 2)
+                    pygame.draw.rect(screen, (80, 20, 20), rect)
+
+                border_color = (245, 179, 1) if tid == selected_tile else (70, 70, 80)
+                pygame.draw.rect(screen, border_color, rect, 2)
             
         screen.set_clip(prev_clip_palette)
 

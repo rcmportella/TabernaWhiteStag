@@ -70,6 +70,7 @@ class TileMap:
         # Camada de posições de entidades (início do combate no mapa)
         self.party_positions = []     # lista de (x, y) — até MAX_PARTY
         self.monster_positions = []   # lista de (x, y) — até MAX_MONSTERS
+        self.monster_types = {}       # {(x, y): identificador do monstro}
 
         # Cache de superfícies dos tiles
         self.tile_images = {}
@@ -160,13 +161,23 @@ class TileMap:
         self.party_positions.append((x, y))
         return True
 
-    def add_monster_position(self, x, y):
+    def add_monster_position(self, x, y, monster_type=None):
         if not self.in_bounds(x, y):
             return False
+        if monster_type is not None and (x, y) in self.monster_positions:
+            self.monster_types[(x, y)] = monster_type
+            return True
         if len(self.monster_positions) >= MAX_MONSTERS:
             return False
         self.monster_positions.append((x, y))
+        if monster_type is not None:
+            self.monster_types[(x, y)] = monster_type
         return True
+
+    def validate_monster_types(self):
+        if self.monster_types and any(
+                position not in self.monster_types for position in self.monster_positions):
+            raise ValueError("Defina um monstro para cada posição ou remova as posições sem tipo.")
 
     def remove_entity_at(self, x, y):
         """Remove a primeira entidade encontrada na célula (party ou monstro)."""
@@ -175,6 +186,8 @@ class TileMap:
             return "party"
         if (x, y) in self.monster_positions:
             self.monster_positions.remove((x, y))
+            if (x, y) not in self.monster_positions:
+                self.monster_types.pop((x, y), None)
             return "monster"
         return None
 
@@ -196,6 +209,9 @@ class TileMap:
         self.traps = {pos: t for pos, t in self.traps.items() if self.in_bounds(*pos)}
         self.party_positions = [p for p in self.party_positions if self.in_bounds(*p)]
         self.monster_positions = [m for m in self.monster_positions if self.in_bounds(*m)]
+        self.monster_types = {
+            pos: kind for pos, kind in self.monster_types.items() if self.in_bounds(*pos)
+        }
 
     # ------------------------------------------------------------------ #
     # Renderização
@@ -225,6 +241,7 @@ class TileMap:
             "traps": {f"{x},{y}": t for (x, y), t in self.traps.items()},
             "party_positions": [list(p) for p in self.party_positions],
             "monster_positions": [list(m) for m in self.monster_positions],
+            "monster_types": {f"{x},{y}": kind for (x, y), kind in self.monster_types.items()},
         }
 
     def from_dict(self, obj):
@@ -246,6 +263,15 @@ class TileMap:
         # Carrega posições
         self.party_positions = [tuple(p) for p in obj.get("party_positions", [])]
         self.monster_positions = [tuple(m) for m in obj.get("monster_positions", [])]
+        self.monster_types = {}
+        for key, kind in obj.get("monster_types", {}).items():
+            try:
+                x, y = (int(v) for v in key.split(","))
+            except (ValueError, AttributeError) as exc:
+                raise ValueError(f"Posição de monstro inválida: {key!r}") from exc
+            if (x, y) not in self.monster_positions or not isinstance(kind, str) or not kind:
+                raise ValueError(f"Tipo de monstro inválido na posição {key!r}: {kind!r}")
+            self.monster_types[(x, y)] = kind
 
     def save(self, filename="mapa.json"):
         with open(filename, "w", encoding="utf-8") as f:

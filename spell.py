@@ -4,6 +4,7 @@ Spell system based on OGL D20 rules
 import re
 
 import dice
+from effects import apply_damage
 
 
 class Spell:
@@ -109,7 +110,7 @@ class MagicMissile(Spell):
             damage = dice.d4(1, 1)
             total_damage += damage
             
-        target.take_damage(total_damage)
+        total_damage = apply_damage(target, total_damage, "force")
         return f"{self.name} hits {target.name} for {total_damage} force damage!"
 
 class MageArmor(Spell):
@@ -207,7 +208,7 @@ class Fireball(Spell):
                 result = "saved"
             else:
                 result = "failed"
-            target.take_damage(dealt)
+            dealt = apply_damage(target, dealt, "fire")
             results.append(
                 f"{target.name} {result} and takes {dealt} fire damage")
         if not results:
@@ -276,12 +277,12 @@ class Sacred_Flame(Spell):
         save_roll = target.saving_throw_against_magic('dexterity')
 
         if save_roll >= save_dc:
-            damage = damage // 2
+            damage = apply_damage(target, damage // 2, "radiant")
             result = f"{target.name} partially avoids the flame! Takes {damage} radiant damage (halved)."
         else:
+            damage = apply_damage(target, damage, "radiant")
             result = f"{target.name} is engulfed! Takes {damage} radiant damage!"
 
-        target.take_damage(damage)
         return f"{self.name} strikes {target.name}! {result}"
 
 class Thaumaturgy(Spell):
@@ -359,7 +360,7 @@ class BurningHands(Spell):
                 result = "dodges"
             else:
                 result = "is engulfed"
-            target.take_damage(dealt)
+            dealt = apply_damage(target, dealt, "fire")
             results.append(f"{target.name} {result} and takes {dealt} fire damage")
         if not results:
             return f"Flames shoot from {caster.name}'s hands but hit nobody."
@@ -401,7 +402,7 @@ class LightningBolt(Spell):
                 result = "partially evades"
             else:
                 result = "is struck"
-            target.take_damage(dealt)
+            dealt = apply_damage(target, dealt, "lightning")
             results.append(
                 f"{target.name} {result} and takes {dealt} electricity damage"
             )
@@ -528,7 +529,7 @@ class RayOfFrost(Spell):
         
         if attack_roll >= target.get_armor_class():
             damage = dice.d8()
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "cold")
             return f"A ray of frost strikes {target.name} for {damage} cold damage!"
         else:
             return f"The ray of frost misses {target.name}!"
@@ -558,7 +559,7 @@ class AcidSplash(Spell):
         if save_roll >= save_dc:
             return f"{target.name} dodges the acid splash! No damage."
         else:
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "acid")
             return f"{self.name} hits {target.name} for {damage} acid damage!"
 
 class ChillTouch(Spell):
@@ -579,8 +580,123 @@ class ChillTouch(Spell):
             return "No target selected for Chill Touch"
 
         damage = dice.d8()
-        target.take_damage(damage)
+        damage = apply_damage(target, damage, "cold")
         return f"{self.name} hits {target.name} for {damage} cold damage!"
+
+class TollTheDead(Spell):
+    """Toll the Dead cantrip - necrotic damage becomes worse on wounded targets."""
+
+    def __init__(self):
+        super().__init__(
+            name="Toll the Dead",
+            level=0,
+            school="Necromancy",
+            range_ft=60,
+            components=("V", "S"),
+            description="A bell's sound deals necrotic damage. Wounded targets suffer 1d12.",
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            return "No target selected for Toll the Dead"
+        damage = dice.d12() if target.current_hp < target.max_hp else dice.d8()
+        damage = apply_damage(target, damage, "necrotic")
+        return f"{self.name} deals {damage} necrotic damage to {target.name}!"
+
+
+class FalseLife(Spell):
+    """False Life grants temporary hit points."""
+
+    def __init__(self):
+        super().__init__(
+            name="False Life",
+            level=1,
+            school="Necromancy",
+            range_ft=0,
+            duration="1 hour",
+            components=("V", "S"),
+            description="Grants 1d4 + 4 temporary hit points.",
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            target = caster
+        temporary_hp = dice.d4() + 4
+        target.add_temporary_hp(temporary_hp)
+        return f"{target.name} gains {temporary_hp} temporary hit points."
+
+
+class RayOfSickness(Spell):
+    """Ray of Sickness - necromancy ray that can poison its target."""
+
+    def __init__(self):
+        super().__init__(
+            name="Ray of Sickness",
+            level=1,
+            school="Necromancy",
+            range_ft=60,
+            components=("V", "S"),
+            requires_target=True,
+            description="Deals 2d8 poison damage and may poison the target.",
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            return "No target selected for Ray of Sickness"
+        dc = caster.spell_save_dc if hasattr(caster, "spell_save_dc") else 13
+        save_roll = target.saving_throw_against_magic("fortitude")
+        damage = dice.d8() + dice.d8()
+        if save_roll >= dc:
+            damage //= 2
+        else:
+            target.add_condition("Poisoned", duration_rounds=1)
+        damage = apply_damage(target, damage, "poison")
+        return f"{self.name} deals {damage} poison damage to {target.name}."
+
+
+class BlindnessDeafness(Spell):
+    """Blindness/Deafness necromancy spell."""
+
+    def __init__(self):
+        super().__init__(
+            name="Blindness/Deafness",
+            level=2,
+            school="Necromancy",
+            range_ft=60,
+            components=("V", "S"),
+            requires_target=True,
+            description="A target must succeed on a Constitution save or become blinded.",
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            return "No target selected for Blindness/Deafness"
+        dc = caster.spell_save_dc if hasattr(caster, "spell_save_dc") else 13
+        save_roll = target.saving_throw_against_magic("fortitude")
+        if save_roll >= dc:
+            return f"{target.name} resists Blindness/Deafness."
+        target.add_condition("Blinded", duration_rounds=1)
+        return f"{target.name} becomes blinded."
+
+
+class MistyStep(Spell):
+    """Misty Step teleportation spell."""
+
+    def __init__(self):
+        super().__init__(
+            name="Misty Step",
+            level=2,
+            school="Conjuration",
+            casting_time="1 bonus action",
+            range_ft=30,
+            components=("V",),
+            description="Teleport up to 30 feet to an unoccupied location.",
+        )
+
+    def cast(self, caster, target=None):
+        if target is None:
+            target = caster
+        return f"{caster.name} disappears in silver mist and reappears nearby."
 
 class FireBolt(Spell):
     """Fire Bolt cantrip - hurls a mote of fire"""
@@ -607,7 +723,7 @@ class FireBolt(Spell):
         if save_roll >= save_dc:
             return f"{target.name} dodges the fire bolt! No damage."
         else:
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "fire")
             return f"{self.name} hits {target.name} for {damage} fire damage!"
 
 class SorcerousBurst(Spell):
@@ -635,7 +751,7 @@ class SorcerousBurst(Spell):
         if save_roll >= save_dc:
             return f"{target.name} dodges the sorcerous burst! No damage."
         else:
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "force")
             return f"{self.name} hits {target.name} for {damage} force damage!"
 
 class Light(Spell):
@@ -690,7 +806,7 @@ class ShockingGrasp(Spell):
             return "No target selected for Shocking Grasp"
 
         damage = dice.d8()
-        target.take_damage(damage)
+        damage = apply_damage(target, damage, "lightning")
         return f"{self.name} hits {target.name} for {damage} lightning damage!"
 
 class FeatherFall(Spell):
@@ -747,7 +863,7 @@ class Guiding_Bolt(Spell):
             return "No target selected for Guiding Bolt"
 
         damage = dice.d6() + dice.d6()  # 2d6 radiant damage
-        target.take_damage(damage)
+        damage = apply_damage(target, damage, "radiant")
         self.apply_effect(caster, target, tags=("advantage_on_next_attack",))
         return f"{self.name} hits {target.name} for {damage} radiant damage and grants advantage on the next attack against it!"
 
@@ -942,7 +1058,7 @@ class DragonsBreath(Spell):
         for target in targets:
             saved = target.saving_throw_against_magic("dexterity") >= effect["save_dc"]
             dealt = damage // 2 if saved else damage
-            target.take_damage(dealt)
+            dealt = apply_damage(target, dealt, damage_type)
             results.append(f"{target.name} takes {dealt} {damage_type} damage")
         source.remove_temporary_effect("dragons_breath")
         return "; ".join(results) if results else f"{source.name} breathes {damage_type}, hitting no one."
@@ -974,7 +1090,7 @@ class DivineSmite(Spell):
             else 0
         )
         damage = dice.d8(2 + extra_die)
-        target.take_damage(damage)
+        damage = apply_damage(target, damage, "radiant")
         bonus_text = " (including 1d8 against fiend or undead)" if extra_die else ""
         return (
             f"{self.name} deals {damage} radiant damage to {target.name}"
@@ -1012,7 +1128,7 @@ class AcidArrow(Spell):
 
         if attack_roll >= target.get_armor_class():
             damage = dice.d4(4,0)
-            target.take_damage(damage)
+            damage = apply_damage(target, damage, "acid")
             return f"An acid arrow strikes {target.name} for {damage} acid damage!"
         else:
             damage = dice.d4(4,0) // 2  # Optional: splash damage could be applied here if desired
@@ -1025,6 +1141,7 @@ SPELL_LIBRARY = {
     'ray_of_frost': RayOfFrost(),
     'acid_splash': AcidSplash(),
     'chill_touch': ChillTouch(),
+    'toll_the_dead': TollTheDead(),
     'fire_bolt': FireBolt(),
     'light': Light(),
     'mage_hand': MageHand(),
@@ -1051,12 +1168,16 @@ SPELL_LIBRARY = {
     'shield_of_faith': Shield_of_Faith(),
     'heroism': Heroism(),
     'divine_smite': DivineSmite(),
+    'false_life': FalseLife(),
+    'ray_of_sickness': RayOfSickness(),
 
     # Level 2
     'acid_arrow': AcidArrow(),
     'aid': Aid(),
     'blur': Blur(),
     'dragons_breath': DragonsBreath(),
+    'blindness_deafness': BlindnessDeafness(),
+    'misty_step': MistyStep(),
 
     # Level 3
     'fireball': Fireball(),
@@ -1072,6 +1193,7 @@ SPELL_LISTS = {
         "fire_bolt", 
         "light", 
         "mage_hand",
+        "toll_the_dead",
         
         # Nível 1
         "detect_magic", 
@@ -1079,6 +1201,8 @@ SPELL_LISTS = {
         "shield", 
         "burning_hands", 
         "mage_armor", 
+        "false_life",
+        "ray_of_sickness",
         "sleep", 
         "feather_fall", 
         "thunderwave",
@@ -1087,6 +1211,8 @@ SPELL_LISTS = {
         "acid_arrow",
         "blur",
         "dragons_breath",
+        "blindness_deafness",
+        "misty_step",
 
         # Nível 3
         "fireball", 

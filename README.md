@@ -86,14 +86,43 @@ Ao iniciar um combate, use `combat.run(ctx)` com o contexto do jogo;
 a própria rotina encaminha derrotas e fechamento da janela, retornando
 `"victory"` para que o chamador aplique as consequências da vitória.
 
+# Monstros nos mapas de batalha
+
+Execute `python editor.py` e pressione `4` para editar monstros. Escolha um
+tipo na paleta à esquerda e clique nas posições do mapa; clicar novamente
+em uma posição troca seu tipo. O botão direito remove uma posição. Use a
+roda do mouse ou Page Up/Down para rolar a paleta e G ou F5 para salvar.
+
+Ao abrir um mapa antigo, as posições sem tipo aparecem como `SEM TIPO`.
+Para personalizar o encontro, escolha um tipo para cada posição ou remova
+as posições que não serão usadas. O editor impede salvar uma composição
+parcial. Ao iniciar o combate, os monstros configurados no mapa substituem
+a lista do encontro, cada um na posição escolhida. Mapas sem tipos definidos
+continuam usando a composição original do encontro.
+
+Os esqueletos, arqueiros e cavaleiros esqueleto têm suas próprias opções na
+paleta. Todos recebem o dobro de dano de concussão (`bludgeoning`), são
+imunes a dano de veneno (`poison`) e às condições Envenenado, Enfeitiçado e
+Amedrontado. O escudo do cavaleiro acrescenta 2 à CA.
+
+Outros monstros podem declarar `damage_vulnerabilities` e `damage_immunities`
+como coleções de tipos de dano em inglês, e `condition_immunities` como
+combinação de valores de `Condition`. Para aplicar dano tipado em novas
+armas, magias ou habilidades, use `effects.apply_damage(alvo, dano, tipo)`;
+ela retorna o dano após as afinidades. Dano sem tipo passado diretamente a
+`take_damage` não aplica essas regras. Imunidade tem precedência sobre
+vulnerabilidade, e testes de resistência reduzem o dano antes das afinidades.
+
 # Magias
 
 As magias cadastradas expõem `ritual` (booleano), `components` (tupla com
 `"V"`, `"S"` e/ou `"M"`) e `material_component` (descrição do material ou
 `None`). Esses dados seguem o SRD 5.2.1; "Cure Light Wounds" usa os componentes
-de "Cure Wounds". Magias com componente material exigem os ingredientes na
-mochila do conjurador, inclusive quando lançadas por pergaminho. Cada lançamento
-consome os ingredientes; quando há alternativas, usa-se uma disponível.
+de "Cure Wounds". Magias de personagens com componente material exigem os
+ingredientes na mochila do conjurador, inclusive quando lançadas por pergaminho.
+Cada lançamento consome os ingredientes; quando há alternativas, usa-se uma
+disponível. Monstros conjuradores já possuem materiais suficientes e não
+precisam armazená-los ou consumi-los; os limites das suas habilidades permanecem.
 Componentes podem ser comprados ao equipar o personagem ou na loja de Edrick.
 O tempo e a economia de espaços de rituais ainda não são implementados.
 Os demais efeitos e atributos existentes não foram convertidos para 5.2.1.
