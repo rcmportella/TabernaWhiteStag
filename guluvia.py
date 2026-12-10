@@ -234,27 +234,26 @@ class PlazaScreen(MapScreen):
 # ---------------------------------------------------------------------------
 # MereScreen — the haunted village of Mere.
 #
-# On first visit, before Mere's quest is ready, auto-opens the haunted
-# encounter dialog. On subsequent visits, the player can click the
-# "Centro da aldeia" hotspot to re-open the dialog (which starts at the
-# "plazacleared" node), or click the road to go back to the county map.
+# After clearing the zombies, the player can enter the temple or return to
+# the county map.
 # ---------------------------------------------------------------------------
 class MereScreen(MapScreen):
     tag = "mere"
     BACKGROUND_FILE = "MereHaunted.png"
 
     HOTSPOTS = [
-        Hotspot("Centro da aldeia", pygame.Rect(600, 400, 300, 300),
-                on_click=_push_dialog("mere_haunted")),
         Hotspot("Estrada para o condado", pygame.Rect(1255, 940, 250, 52),
                 on_click=_to("county")),
+        Hotspot("Templo de Mere", pygame.Rect(866, 49, 465, 529),
+                on_click=_push_dialog("meretemple")),
     ]
 
     def on_enter(self) -> None:
-        # Auto-open the encounter on first visit only.
-        from quests import MERE_QUEST_ID
+        # Auto-open the zombie encounter until its stage has been cleared.
+        from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
+        mere_stage = self.ctx.quests.progress(MERE_QUEST_ID).stage
         if not (
-            self.ctx.quest_ready(MERE_QUEST_ID)
+            mere_stage == MERE_PLAZA_CLEARED_STAGE
             or self.ctx.quest_completed(MERE_QUEST_ID)
         ):
             from adapters import DialogScreen

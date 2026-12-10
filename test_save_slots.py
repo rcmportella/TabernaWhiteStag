@@ -94,6 +94,15 @@ class SaveSlotTests(unittest.TestCase):
         self.game.handle_event(click(SLOT_CANCEL.center))
         self.assertEqual(self.game.pause.mode, "menu")
 
+    def test_mere_location_round_trips(self):
+        state = self.game.game_state()
+        state.location = "mere"
+        path = slot_path(1, self.directory)
+
+        save_game(state, path)
+
+        self.assertEqual(load_game(path).location, "mere")
+
     def test_save_before_main_menu_uses_chosen_slot(self):
         self.game.handle_event(click(MAIN_BUTTON.center))
         self.game.handle_event(click(YES_BUTTON.center))

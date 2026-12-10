@@ -15,6 +15,7 @@ import edrick
 import grick
 import marten
 import MereHaunted
+import meretemple
 from adapters import DialogScreen
 from character import Character
 from character_creation import RESULT_NEXT
@@ -23,7 +24,9 @@ from guluvia import HOMECOMING_MUSIC, OutsideScreen, PlazaScreen
 from main import GameOverScreen, TitleScreen
 from monster import GiantRat
 from party import Party
-from quests import QuestJournal
+from quests import (
+    MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, QuestJournal, QuestStatus,
+)
 from savegame import GameState, save_game, slot_path
 from save_slots import SLOT_BUTTONS, SLOT_CANCEL
 from screens import Screen, ScreenManager, Transition
@@ -139,6 +142,46 @@ class GameOverTests(unittest.TestCase):
         self.manager = ScreenManager(self.window, self.ctx)
         self.manager.push(Screen(self.ctx))
         self.manager.push(Screen(self.ctx))
+
+    def test_mere_zombies_are_intermediate_stage_before_temple_completion(self):
+        quests = QuestJournal()
+        hero = Character("Herói")
+        host = SimpleNamespace(
+            window=self.window,
+            hero=hero,
+            party=Party(hero),
+            quests=quests,
+            npc_portraits={"malachar_vane": None},
+            accept_quest=quests.accept,
+            quest_ready=quests.is_ready,
+            quest_completed=quests.is_completed,
+            complete_quest=quests.complete,
+        )
+
+        village = MereHaunted.build_mere_haunted_dialog(host)
+        zombies_battle = village.nodes["intro3"].choices[0].target
+        dialog = Mock()
+        with patch.object(MereHaunted.TileMap, "load"), \
+                patch.object(MereHaunted, "Combat") as combat:
+            combat.return_value.run.return_value = "victory"
+            self.assertEqual(zombies_battle(dialog), "plazacleared")
+
+        progress = quests.progress(MERE_QUEST_ID)
+        self.assertEqual(progress.stage, MERE_PLAZA_CLEARED_STAGE)
+        self.assertIs(progress.status, QuestStatus.ACTIVE)
+        self.assertFalse(quests.is_ready(MERE_QUEST_ID))
+
+        temple = meretemple.build_meretemple_dialog(host)
+        self.assertEqual(temple.start, "temple0")
+        necromancer_battle = temple.nodes["temple1"].choices[0].target
+        dialog = Mock()
+        dialog.host = host
+        with patch.object(meretemple.TileMap, "load"), \
+                patch.object(meretemple, "Combat") as combat:
+            combat.return_value.run.return_value = "victory"
+            self.assertEqual(necromancer_battle(dialog), "temple_return")
+
+        self.assertIs(quests.status(MERE_QUEST_ID), QuestStatus.COMPLETED)
 
     def test_defeat_routes_every_battle_to_game_over_and_quit_still_quits(self):
         mere = MereHaunted.build_mere_haunted_dialog(self.ctx)

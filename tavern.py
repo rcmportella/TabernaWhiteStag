@@ -40,7 +40,6 @@ from screens import Screen, Transition, NONE
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png"
 TAVERN_MUSIC = Path(__file__).resolve().parent / "Resources" / "Music" / "177_Tavern_Music.mp3"
-NPC_PORTRAITS = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
 DIALOGUE_PORTRAIT = pygame.Rect(145, 210, 165, 165)
 
 THERON_INTRO = (
@@ -147,9 +146,9 @@ def _button(window, rect, label, selected=False, font=None, enabled=True):
 # Dialog builders — now module-level functions taking a GameContext.
 # They register with guluvia.DIALOG_FACTORIES at the bottom of this file.
 # ---------------------------------------------------------------------------
-def build_theron_dialog(ctx) -> Dialog:
-    hero = ctx.hero
-    heard = ctx.theron_rumors_heard
+def build_theron_dialog(host) -> Dialog:
+    hero = host.hero
+    heard = host.theron_rumors_heard
 
     def _show_rumor(dialog):
         text = dialog.message
@@ -157,8 +156,8 @@ def build_theron_dialog(ctx) -> Dialog:
         dialog.set_lines([("Theron", text)])
 
     def _theron_lodging(dialog):
-        cost = len(ctx.party)
-        if ctx.party.total_gold() < cost:
+        cost = len(host.party)
+        if host.party.total_gold() < cost:
             dialog.set_lines([(
                 "Theron",
                 f"A hospedagem custa {cost} peça(s) de ouro para o grupo inteiro. "
@@ -167,13 +166,13 @@ def build_theron_dialog(ctx) -> Dialog:
             return "lodging"
 
         remaining = cost
-        for member in ctx.party.members:
+        for member in host.party.members:
             contribution = min(max(member.gold, 0), remaining)
             member.gold -= contribution
             remaining -= contribution
             if remaining <= 0:
                 break
-        for member in ctx.party.members:
+        for member in host.party.members:
             member.long_rest()
         dialog.set_lines([(
             "Theron",
@@ -224,42 +223,42 @@ def build_theron_dialog(ctx) -> Dialog:
 
     return Dialog(
         nodes,
-        "menu" if ctx.theron_intro_seen else "intro0",
-        ctx.tavern_background,
-        default_portrait=ctx.npc_portraits["Theron"],
-        host=ctx,
+        "menu" if host.theron_intro_seen else "intro0",
+        host.tavern_background,
+        default_portrait=host.npc_portraits["Theron"],
+        host=host,
     )
 
 
-def build_aveline_dialog(ctx) -> Dialog:
+def build_aveline_dialog(host) -> Dialog:
     def _show_rumor(dialog):
         text = dialog.message
         dialog.message = ""
         dialog.set_lines([("Aveline", text)])
 
     def _shop_enter(dialog):
-        member = ctx.party.members[ctx.aveline_member_index]
+        member = host.party.members[host.aveline_member_index]
         rations = RationPack()
         dialog.set_lines([
             ("Aveline", "Escolha quem receberá os suprimentos."),
             ("Aveline", f"Integrante: {member.name}"),
-            ("Aveline", f"Ouro do grupo: {_gold_text(ctx.party.total_gold())} po"),
+            ("Aveline", f"Ouro do grupo: {_gold_text(host.party.total_gold())} po"),
             ("Aveline", f"Rações (10) — {_gold_text(rations.cost)} po | {rations.weight} lb"),
         ] + ([("Aveline", dialog.message)] if dialog.message else []))
 
     def _prev_member(dialog):
-        ctx.aveline_member_index = (ctx.aveline_member_index - 1) % len(ctx.party)
+        host.aveline_member_index = (host.aveline_member_index - 1) % len(host.party)
         dialog.message = ""
         return "shop"
 
     def _next_member(dialog):
-        ctx.aveline_member_index = (ctx.aveline_member_index + 1) % len(ctx.party)
+        host.aveline_member_index = (host.aveline_member_index + 1) % len(host.party)
         dialog.message = ""
         return "shop"
 
     def _buy_rations(dialog):
-        member = ctx.party.members[ctx.aveline_member_index]
-        if ctx.party.purchase_item(RationPack(), member):
+        member = host.party.members[host.aveline_member_index]
+        if host.party.purchase_item(RationPack(), member):
             dialog.message = f"Rações compradas para {member.name}."
         else:
             dialog.message = "Ouro do grupo insuficiente."
@@ -268,11 +267,11 @@ def build_aveline_dialog(ctx) -> Dialog:
     nodes = [
         DialogNode("menu",
             lines=[("Aveline",
-                    AVELINE_RETURN if ctx.aveline_intro_seen else AVELINE_INTRO)],
+                    AVELINE_RETURN if host.aveline_intro_seen else AVELINE_INTRO)],
             choices=[
                 Choice("Comidas e bebidas", target="shop"),
                 rumor_choice("Rumores", AVELINE_RUMORS,
-                             ctx.aveline_rumors_heard, "rumor", NO_MORE_RUMORS),
+                             host.aveline_rumors_heard, "rumor", NO_MORE_RUMORS),
                 Choice("Nos vemos mais tarde", target=None),
             ]),
         DialogNode("shop",
@@ -293,15 +292,15 @@ def build_aveline_dialog(ctx) -> Dialog:
             ]),
     ]
 
-    # Ensure ctx has the per-dialog state we need. (Lives on ctx rather than
+    # Ensure host has the per-dialog state we need. (Lives on host rather than
     # on a screen because Aveline's member index persists across re-opens.)
-    if not hasattr(ctx, "aveline_member_index"):
-        ctx.aveline_member_index = 0
+    if not hasattr(host, "aveline_member_index"):
+        host.aveline_member_index = 0
 
     return Dialog(
-        nodes, "menu", ctx.tavern_background,
-        default_portrait=ctx.npc_portraits["Aveline"],
-        host=ctx,
+        nodes, "menu", host.tavern_background,
+        default_portrait=host.npc_portraits["Aveline"],
+        host=host,
     )
 
 

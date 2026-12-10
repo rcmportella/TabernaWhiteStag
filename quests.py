@@ -85,6 +85,7 @@ QUEST_CATALOG = {
 
 EDRICK_QUEST_ID = "edrick_cellar"
 MERE_QUEST_ID = "mere_haunting"
+MERE_PLAZA_CLEARED_STAGE = "mere_plaza_cleared"
 PALACE_QUEST_ID = "silver_scepter"
 GRICK_QUEST_ID = "grick_surprise"
 MARTEN_QUEST_ID = "marten_magic_items"

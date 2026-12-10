@@ -19,7 +19,7 @@ from pathlib import Path
 import pygame
 
 from dialog import Dialog, DialogNode, Choice
-from quests import MERE_QUEST_ID, PALACE_QUEST_ID
+from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, PALACE_QUEST_ID
 from screens import Transition
 from guluvia import register_dialog
 
@@ -200,14 +200,14 @@ def build_castle_dialog(host) -> Dialog:
     ]
 
     mere_progress = host.quests.progress(MERE_QUEST_ID)
-    if (
-        host.quests.is_available(MERE_QUEST_ID)
-        or host.quest_active(MERE_QUEST_ID)
-        and not host.quest_ready(MERE_QUEST_ID)
-        and not mere_progress.stage
+    if host.quests.is_available(MERE_QUEST_ID) or (
+        host.quest_active(MERE_QUEST_ID) and not mere_progress.stage
     ):
         start = "Mere01"
-    elif host.quests.is_active(MERE_QUEST_ID) and not host.quest_ready(MERE_QUEST_ID):
+    elif mere_progress.stage == MERE_PLAZA_CLEARED_STAGE or (
+        host.quests.is_active(MERE_QUEST_ID)
+        and not host.quest_ready(MERE_QUEST_ID)
+    ):
         start = "MereUnfinished"
     elif host.quest_ready(MERE_QUEST_ID):
         start = "Palace"

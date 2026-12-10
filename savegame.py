@@ -461,7 +461,7 @@ def _state_data(state):
                 for character, label in state.recruits]
     if len(set(members)) != len(members) or len(members) > 6:
         raise SaveError("Companhia inválida")
-    if state.location not in ("tavern", "outside", "blacksmith", "plaza", "county",
+    if state.location not in ("tavern", "outside", "blacksmith", "plaza", "county", "mere",
                               "edrick", "pelor"):
         raise SaveError("Local desconhecido")
     if type(state.theron_intro_seen) is not bool:
@@ -523,7 +523,7 @@ def _state_from_data(data):
     except (KeyError, TypeError, ValueError) as exc:
         raise SaveError(f"Diário de missões inválido: {exc}") from exc
     location = _string(data["location"], "local")
-    if location not in ("tavern", "outside", "blacksmith", "plaza", "county",
+    if location not in ("tavern", "outside", "blacksmith", "plaza", "county", "mere",
                         "edrick", "pelor"):
         raise SaveError("Local desconhecido")
     theron_intro_seen = data.get("theron_intro_seen", False)

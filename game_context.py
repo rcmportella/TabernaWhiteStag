@@ -13,6 +13,7 @@ explicitly.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 import pygame
@@ -26,6 +27,9 @@ from party import Party
 from quests import QuestJournal
 from savegame import SAVE_PATH
 from spell import SPELL_LIBRARY
+
+
+NPC_PORTRAITS_DIR = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
 
 
 # Same recruit table that used to live at the top of tavern.py.
@@ -158,7 +162,7 @@ class GameContext:
     # this set (dialog tags like "theron"/"castle", modal tags like "board"/
     # "party_view") are skipped by snapshot_location when walking the stack.
     VALID_SAVE_LOCATIONS = frozenset(
-        {"tavern", "outside", "blacksmith", "plaza", "county", "edrick", "pelor"}
+        {"tavern", "outside", "blacksmith", "plaza", "county", "mere", "edrick", "pelor"}
     )
 
     def snapshot_location(self) -> str:

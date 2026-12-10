@@ -23,7 +23,7 @@ from typing import Optional
 import pygame
 
 from character_creation import BUTTON, GOLD, TEXT, run_character_creation, RESULT_NEXT, RESULT_QUIT
-from game_context import GameContext
+from game_context import GameContext, NPC_PORTRAITS_DIR
 from party import Party
 from quests import QuestJournal
 from savegame import (
@@ -43,6 +43,7 @@ import edrick   # noqa: F401  (registers "edrick" dialog)
 import marten   # noqa: F401  (registers "marten" dialog)
 import grick   # noqa: F401  (registers "grick" dialog)
 import MereHaunted  # noqa: F401  (registers "mere_haunted" dialog)
+import meretemple  # noqa: F401  (registers "meretemple" dialog)
 import tavern   # noqa: F401  (registers "theron" + "aveline" dialogs; defines TavernScreen)
 
 
@@ -271,11 +272,13 @@ def _build_context() -> GameContext:
     tavern_bg = pygame.image.load(
         str(Path(__file__).resolve().parent / "Resources" / "Background" / "TabernaPrincipal.png")
     ).convert()
-    npc_portrait_names = ("Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss", "Grick", "Marten")
-    npc_portraits_dir = Path(__file__).resolve().parent / "Resources" / "Portraits" / "NPC"
+    npc_portrait_names = (
+        "Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss",
+        "Grick", "Marten", "malachar_vane",
+    )
     npc_portraits = {
         name: pygame.transform.smoothscale(
-            pygame.image.load(str(npc_portraits_dir / f"{name}.png")).convert_alpha(),
+            pygame.image.load(str(NPC_PORTRAITS_DIR / f"{name}.png")).convert_alpha(),
             (165, 165),
         )
         for name in npc_portrait_names

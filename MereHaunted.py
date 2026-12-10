@@ -3,7 +3,7 @@
 When the player travels to Mere on the county map, ``MereScreen`` (defined
 in ``guluvia.py``) is entered, which auto-opens this dialog. The dialog
 narrates the haunted village, runs a zombie combat, and after victory
-offers the choice to rest in Guluvia or investigate the temple (future).
+offers the choice to rest in Guluvia or return to the map and enter the temple.
 """
 
 from pathlib import Path
@@ -16,7 +16,7 @@ from screens import Transition
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from monster import Zombie
-from quests import MERE_QUEST_ID
+from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "MereHaunted.png"
@@ -50,7 +50,7 @@ def build_mere_haunted_dialog(host) -> Dialog:
 
         if result == "victory":
             host.accept_quest(MERE_QUEST_ID)
-            host.quests.mark_ready(MERE_QUEST_ID, "mere_plaza_cleared")
+            host.quests.advance(MERE_QUEST_ID, MERE_PLAZA_CLEARED_STAGE)
             return "plazacleared"
         return None
 
@@ -62,11 +62,6 @@ def build_mere_haunted_dialog(host) -> Dialog:
         from guluvia import CountyScreen
         dialog.pending_transition = Transition.replace(CountyScreen(host))
         dialog.close()
-
-    def _investigate_temple(dialog):
-        """Future content — just show a message, stay on the node."""
-        dialog.message = "O templo estará disponível futuramente."
-        return None  # don't navigate — stay on plazacleared
 
     # --- nodes -----------------------------------------------------------
     # Use f-string for the hero's battle cry so {name} is substituted.
@@ -109,14 +104,15 @@ def build_mere_haunted_dialog(host) -> Dialog:
                     "parece que ali está a fonte dos problemas. O que fazemos agora?")],
             choices=[
                 Choice("Descansar em Guluvia", target=_rest_in_guluvia),
-                Choice("Investigar o templo", target=_investigate_temple),
+                Choice("Investigar o templo", target=None),
             ],
         ),
     ]
 
+    mere_stage = host.quests.progress(MERE_QUEST_ID).stage
     start = (
         "plazacleared"
-        if host.quest_ready(MERE_QUEST_ID)
+        if mere_stage == MERE_PLAZA_CLEARED_STAGE
         or host.quest_completed(MERE_QUEST_ID)
         else "intro0"
     )
