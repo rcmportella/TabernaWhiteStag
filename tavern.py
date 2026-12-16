@@ -12,8 +12,8 @@ tavern screen, game-state container, and screen manager. The state moved to
   - ``PartyViewScreen``       — character/equipment/spells modal
 
 The dialog builders (``build_theron_dialog``, ``build_aveline_dialog``) are
-now module-level functions taking a ``GameContext``, and they register with
-``guluvia.DIALOG_FACTORIES`` so map hotspots can open them via the same
+now module-level functions taking a ``GameContext``, registered in
+``screen_registry.DIALOG_FACTORIES`` so map hotspots can open them via the same
 ``_push_dialog`` mechanism the castle/pelor dialogs use.
 """
 
@@ -33,7 +33,7 @@ from dialog import Dialog, Choice, rumor_choice, DialogNode
 from equipment import (
     RationPack, Ring, Armor, Shield, Weapon, group_inventory_items, inventory_item_label,
 )
-from guluvia import register_dialog
+from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES
 from quests import QuestStatus
 from screens import Screen, Transition, NONE
 
@@ -144,7 +144,7 @@ def _button(window, rect, label, selected=False, font=None, enabled=True):
 
 # ---------------------------------------------------------------------------
 # Dialog builders — now module-level functions taking a GameContext.
-# They register with guluvia.DIALOG_FACTORIES at the bottom of this file.
+# They are registered in screen_registry.DIALOG_FACTORIES.
 # ---------------------------------------------------------------------------
 def build_theron_dialog(host) -> Dialog:
     hero = host.hero
@@ -347,8 +347,7 @@ class TavernScreen(Screen):
             return NONE
         # Exit hotspot — always available, no quest gate.
         if EXIT_BUTTON.collidepoint(event.pos):
-            from guluvia import OutsideScreen
-            return Transition.replace(OutsideScreen(self.ctx))
+            return Transition.replace(LOCATION_FACTORIES["outside"](self.ctx))
         if THERON.collidepoint(event.pos):
             return self._open_dialog("theron", intro_flag=ctx_theron_intro)
         if AVELINE.collidepoint(event.pos):
@@ -358,10 +357,9 @@ class TavernScreen(Screen):
         return NONE
 
     def _open_dialog(self, name: str, intro_flag=None) -> Transition:
-        """Look up the dialog builder in ``guluvia.DIALOG_FACTORIES`` and push
+        """Look up the dialog builder in ``screen_registry.DIALOG_FACTORIES`` and push
         a ``DialogScreen`` wrapping it. ``intro_flag`` is an optional callable
         taking ``ctx`` that marks the intro as seen."""
-        from guluvia import DIALOG_FACTORIES
         from adapters import DialogScreen
         dialog = DIALOG_FACTORIES[name](self.ctx)
         dialog.start_dialog()
@@ -1139,11 +1137,3 @@ class PartyViewScreen(Screen):
                 return
             self.target_action = "transfer"
             self.target_index = recipients[0]
-
-
-# ---------------------------------------------------------------------------
-# Register dialogs with guluvia so map hotspots and TavernScreen both go
-# through the same ``DIALOG_FACTORIES`` registry.
-# ---------------------------------------------------------------------------
-register_dialog("theron", build_theron_dialog)
-register_dialog("aveline", build_aveline_dialog)

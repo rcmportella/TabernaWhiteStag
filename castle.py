@@ -21,7 +21,6 @@ import pygame
 from dialog import Dialog, DialogNode, Choice
 from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, PALACE_QUEST_ID
 from screens import Transition
-from guluvia import register_dialog
 
 
 BACKGROUND = (
@@ -230,7 +229,3 @@ def build_castle_dialog(host) -> Dialog:
         default_portrait=host.npc_portraits["BaronesaDHmiss"],
         host=host,
     )
-
-
-# Register so ``guluvia.Hotspot(on_click=_push_dialog("castle"))`` can find us.
-register_dialog("castle", build_castle_dialog)

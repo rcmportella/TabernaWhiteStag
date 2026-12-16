@@ -152,11 +152,12 @@ class TravelRationsTests(unittest.TestCase):
         location = {
             "label": "Destino de teste",
             "rect": pygame.Rect(0, 0, 1, 1),
-            "enter": lambda _: destination,
+            "enter": "test_destination",
         }
         with patch("guluvia.pygame.image.load", return_value=self.window), \
                 patch("guluvia.pygame.transform.smoothscale", return_value=self.window), \
                 patch("guluvia.county_location_lock_message", return_value=None), \
+                patch.dict("screen_registry.LOCATION_FACTORIES", {"test_destination": lambda _: destination}), \
                 patch.dict(COUNTY_LOCATIONS, {"test_destination": location}):
             dialog = build_travel_dialog(
                 context, "test_destination", "Destino de teste", 2)

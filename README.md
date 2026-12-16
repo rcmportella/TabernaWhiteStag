@@ -1,3 +1,35 @@
+# Telas e locais
+
+O cadastro de locais e diálogos fica em `screen_registry.py`. Para adicionar
+um local persistente:
+
+1. Crie uma subclasse de `MapScreen` (ou `Screen`) com um `tag` único. Um mapa
+   comum define também `BACKGROUND_FILE` e `HOTSPOTS`.
+2. Em `LOCATION_FACTORIES`, adicione o mesmo tag e a fábrica com o módulo e
+   nome da classe, por exemplo:
+
+   ```python
+   "forest": _factory("forest", "ForestScreen"),
+   ```
+
+3. Adicione um hotspot no mapa de origem, por exemplo
+   `Hotspot("Floresta", pygame.Rect(10, 10, 100, 100), on_click=_to("forest"))`.
+   Crie também uma saída do novo mapa.
+
+O registro é usado pela navegação de mapas e pelo salvamento e carregamento:
+não é necessário alterar `main.py`, `game_context.py` ou `savegame.py`.
+As fábricas importam os módulos quando são usadas. Telas temporárias, como
+diálogos e menus, não precisam estar em `LOCATION_FACTORIES`: ao salvar, o
+local registrado abaixo delas na pilha é utilizado. Tentar salvar sem um
+local registrado gera um erro.
+
+Para um destino no mapa do condado, informe o tag registrado em `enter` de
+`COUNTY_LOCATIONS`, em `guluvia.py`, e configure os tempos em `TRAVEL_TIMES`
+quando necessário. Para um diálogo, adicione sua função construtora em
+`DIALOG_FACTORIES` e use `_push_dialog("tag")` no hotspot; não é necessário
+importar seu módulo em `main.py`. Telas modais específicas podem continuar
+usando `Transition.push()` e `Transition.pop()` diretamente.
+
 # Equipamentos
 
 Os equipamentos em `equipment.py` usam preços em peças de ouro e pesos em

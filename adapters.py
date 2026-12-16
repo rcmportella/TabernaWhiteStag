@@ -18,6 +18,7 @@ import pygame
 
 from character_creation import BUTTON, GOLD, RESULT_QUIT, TEXT
 from pause_menu import RESULT_MENU
+from screen_registry import LOCATION_FACTORIES
 from screens import Screen, Transition, NONE
 
 
@@ -182,17 +183,8 @@ class PauseMenuScreen(Screen):
         ``Transition.reset(...)`` that rebuilds the screen stack from the
         saved location tag."""
         self.ctx.apply_game_state(state)
-        from guluvia import LOCATION_FACTORIES
-        from tavern import TavernScreen
-        load_tag = state.location
-        # Map dialog-only tags to their parent map screen. "edrick"/"pelor"
-        # were city screens in the original; now they're dialog tags, so load
-        # to the plaza where those dialogs are opened from.
-        if load_tag not in LOCATION_FACTORIES:
-            load_tag = "plaza" if load_tag in ("edrick", "pelor") else "tavern"
-        factory = LOCATION_FACTORIES.get(load_tag, lambda ctx: TavernScreen(ctx))
         object.__setattr__(self, "_pending_load",
-                           Transition.reset(factory(self.ctx)))
+                           Transition.reset(LOCATION_FACTORIES[state.location](self.ctx)))
 
     # --- save / load convenience methods ---------------------------------
     # PauseMenu imports savegame.save_game directly and calls host.game_state(),

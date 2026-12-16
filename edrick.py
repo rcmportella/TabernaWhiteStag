@@ -21,7 +21,6 @@ from tilemap import TileMap
 from monster import GiantRat
 from quests import EDRICK_QUEST_ID
 from screens import Transition
-from guluvia import register_dialog
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "LojadoEdrick.png"
@@ -165,6 +164,3 @@ def build_edrick_dialog(host) -> Dialog:
         start = "intro0"
     return Dialog(nodes, start, background,
                   default_portrait=host.npc_portraits["Edrick"], host=host)
-
-
-register_dialog("edrick", build_edrick_dialog)

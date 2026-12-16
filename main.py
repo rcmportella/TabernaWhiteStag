@@ -6,8 +6,7 @@ all in one function. With the new architecture the game loop lives in
 manager, and runs a ``TitleScreen`` as the root.
 
 Save/load rebuilds the screen stack from the saved location tag using
-``guluvia.LOCATION_FACTORIES`` (for map locations) or ``TavernScreen`` as the
-default fallback.
+``screen_registry.LOCATION_FACTORIES``.
 
 Run::
 
@@ -32,19 +31,10 @@ from savegame import (
 )
 from save_slots import SlotSelector
 from screens import Screen, ScreenManager, Transition, NONE
+from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES
 from pause_menu import BOX, NO_BUTTON, YES_BUTTON
 
-# Import dialog/location modules for their side effect of registering their
-# builders with guluvia.DIALOG_FACTORIES and LOCATION_FACTORIES. These must
-# be imported before the manager starts running so hotspots can find them.
-import castle   # noqa: F401  (registers "castle" dialog)
-import pelor    # noqa: F401  (registers "pelor" dialog)
-import edrick   # noqa: F401  (registers "edrick" dialog)
-import marten   # noqa: F401  (registers "marten" dialog)
-import grick   # noqa: F401  (registers "grick" dialog)
-import MereHaunted  # noqa: F401  (registers "mere_haunted" dialog)
-import meretemple  # noqa: F401  (registers "meretemple" dialog)
-import tavern   # noqa: F401  (registers "theron" + "aveline" dialogs; defines TavernScreen)
+import tavern
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
@@ -201,10 +191,8 @@ class TitleScreen(Screen):
         self.ctx.game_over = False
         # Replace title with the tavern, then push Theron's intro dialog on
         # top. Returning a list applies both in one frame.
-        from tavern import TavernScreen
-        from guluvia import DIALOG_FACTORIES
         from adapters import DialogScreen
-        tavern = TavernScreen(self.ctx)
+        tavern = LOCATION_FACTORIES["tavern"](self.ctx)
         dialog = DIALOG_FACTORIES["theron"](self.ctx)
         dialog.start_dialog()
         self.ctx.theron_intro_seen = True
@@ -242,10 +230,7 @@ class TitleScreen(Screen):
         self.ctx.save_slot = slot
         self.ctx.game_over = False
         # Rebuild the stack from the saved location tag.
-        from guluvia import LOCATION_FACTORIES
-        from tavern import TavernScreen
-        factory = LOCATION_FACTORIES.get(state.location, lambda ctx: TavernScreen(ctx))
-        return Transition.replace(factory(self.ctx))
+        return Transition.replace(LOCATION_FACTORIES[state.location](self.ctx))
 
 
 class GameOverScreen(TitleScreen):

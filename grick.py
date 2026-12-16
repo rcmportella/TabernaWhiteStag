@@ -14,7 +14,6 @@ from tilemap import TileMap
 from monster import  GoblinArcher, GoblinWarrior
 from quests import GRICK_QUEST_ID
 from screens import Transition
-from guluvia import register_dialog
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "CasadoGrick.png"
@@ -166,6 +165,3 @@ def build_grick_dialog(host) -> Dialog:
         start = "grick0"
     return Dialog(nodes, start, background,
                    host=host)
-
-
-register_dialog("grick", build_grick_dialog)

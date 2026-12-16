@@ -19,7 +19,6 @@ from dialog import Dialog, DialogNode, Choice
 from effects import Condition
 from store import Store
 from screens import Transition
-from guluvia import register_dialog
 
 
 BACKGROUND = (
@@ -262,6 +261,3 @@ def build_pelor_dialog(host) -> Dialog:
         default_portrait=host.npc_portraits["Alarico"],
         host=host,
     )
-
-
-register_dialog("pelor", build_pelor_dialog)

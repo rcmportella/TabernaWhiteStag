@@ -14,7 +14,7 @@ Three screen types in the game:
      clicking a different one shows a travel confirmation.
 
 To add a new town/location: add a ``MapScreen`` subclass, register it in
-``LOCATION_FACTORIES``, and add a ``Hotspot`` on whatever map leads to it.
+``screen_registry``, and add a ``Hotspot`` on whatever map leads to it.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Callable, Optional
 import pygame
 
 from character_creation import BUTTON, GOLD, TEXT
+from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES
 from screens import Screen, Transition, NONE
 
 
@@ -197,7 +198,7 @@ class OutsideScreen(MapScreen):
 
     HOTSPOTS = [
         Hotspot("Taverna", pygame.Rect(0, 60, 460, 900),
-                on_click=lambda ctx: Transition.replace(_tavern_screen(ctx))),
+                on_click=_to("tavern")),
         Hotspot("Loja de armas e armaduras", pygame.Rect(1270, 520, 266, 445),
                 on_click=_push_blacksmith),
         Hotspot("Estátua — Praça", pygame.Rect(805, 560, 95, 235),
@@ -301,11 +302,11 @@ class CountyScreen(MapScreen):
 
         # Clicking where you already are → enter that location.
         if location_tag == current:
-            factory = entry.get("enter")
-            if factory is None:
+            destination = entry.get("enter")
+            if destination is None:
                 ctx.map_message = f"{entry['label']}: disponível futuramente."
                 return NONE
-            return Transition.replace(factory(ctx))
+            return Transition.replace(LOCATION_FACTORIES[destination](ctx))
 
         # Clicking somewhere else → check if travelable.
         if not entry.get("enter"):
@@ -371,11 +372,10 @@ class CountyScreen(MapScreen):
 # Each entry has:
 #   "label"    — display name
 #   "rect"     — clickable rectangle in county-map coordinates
-#   "enter"    — factory(ctx) → Screen for entering this location, or None
-#                if not yet available
+#   "enter"    — registered screen tag, or None if not yet available
 #
 # To add a new county location (e.g. Thorold when it has content):
-#   1. Add an entry here with a factory that builds the location's screen.
+#   1. Add an entry here with the location's registered screen tag.
 #   2. Add travel times to TRAVEL_TIMES below.
 #   3. The county map hotspot and travel dialog appear automatically.
 # ---------------------------------------------------------------------------
@@ -383,7 +383,7 @@ COUNTY_LOCATIONS = {
     "guluvia": {
         "label": "Guluvia (Galluovia)",
         "rect": pygame.Rect(453, 670, 81, 73),
-        "enter": lambda ctx: OutsideScreen(ctx),
+        "enter": "outside",
     },
     "thorold": {
         "label": "Thorold",
@@ -393,7 +393,7 @@ COUNTY_LOCATIONS = {
     "mere": {
         "label": "Mere",
         "rect": pygame.Rect(679, 384, 61, 64),
-        "enter": lambda ctx: MereScreen(ctx),
+        "enter": "mere",
         "required_quest": "mere_haunting",
         "required_quest_stage": "investigate_mere",
     },
@@ -451,7 +451,7 @@ def county_location_lock_message(ctx, location_tag: str) -> str | None:
 # Travel times between county locations (in days).
 #
 # Only need to specify one direction — ``travel_time`` auto-fills the reverse.
-# When you add a new location with an ``enter`` factory, add its travel times
+# When you add a new location with an ``enter`` screen tag, add its travel times
 # here so the confirmation dialog shows the right number.
 # ---------------------------------------------------------------------------
 TRAVEL_TIMES = {
@@ -503,8 +503,8 @@ def build_travel_dialog(ctx, location_tag: str, label: str, days: int):
             return
         ctx.map_message = ctx.party.consume_travel_rations(days)
         ctx.county_location = location_tag
-        factory = COUNTY_LOCATIONS[location_tag]["enter"]
-        dialog.pending_transition = Transition.replace(factory(ctx))
+        destination = COUNTY_LOCATIONS[location_tag]["enter"]
+        dialog.pending_transition = Transition.replace(LOCATION_FACTORIES[destination](ctx))
         dialog.close()
 
     day_word = "dia" if days == 1 else "dias"
@@ -521,31 +521,3 @@ def build_travel_dialog(ctx, location_tag: str, label: str, days: int):
     ]
 
     return Dialog(nodes, "confirm", background, host=ctx)
-
-
-# ---------------------------------------------------------------------------
-# Registries
-# ---------------------------------------------------------------------------
-LOCATION_FACTORIES = {
-    "outside": lambda ctx: OutsideScreen(ctx),
-    "plaza":   lambda ctx: PlazaScreen(ctx),
-    "county":  lambda ctx: CountyScreen(ctx),
-    "tavern":  lambda ctx: _tavern_screen(ctx),
-    "mere":    lambda ctx: MereScreen(ctx),
-}
-
-
-def _tavern_screen(ctx):
-    """Late import to avoid a circular dependency."""
-    from tavern import TavernScreen
-    return TavernScreen(ctx)
-
-
-# Dialog factories registered by tavern.py / castle.py / edrick.py / pelor.py
-# at import time.
-DIALOG_FACTORIES: dict = {}
-
-
-def register_dialog(name: str, factory: Callable) -> None:
-    """Called by dialog modules at import time to register their builders."""
-    DIALOG_FACTORIES[name] = factory

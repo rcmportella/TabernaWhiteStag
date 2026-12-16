@@ -11,7 +11,6 @@ from pathlib import Path
 import pygame
 
 from dialog import Choice, Dialog, DialogNode
-from guluvia import register_dialog
 from screens import Transition
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
@@ -117,6 +116,3 @@ def build_mere_haunted_dialog(host) -> Dialog:
         else "intro0"
     )
     return Dialog(nodes, start, background, host=host)
-
-
-register_dialog("mere_haunted", build_mere_haunted_dialog)

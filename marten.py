@@ -22,7 +22,6 @@ from tilemap import TileMap
 from monster import Quasit
 from quests import MARTEN_QUEST_ID
 from screens import Transition
-from guluvia import register_dialog
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "LojadoMarten.png"
@@ -170,6 +169,3 @@ def build_marten_dialog(host) -> Dialog:
         start = "intro0"
     return Dialog(nodes, start, background,
                   default_portrait=host.npc_portraits["Marten"], host=host)
-
-
-register_dialog("marten", build_marten_dialog)

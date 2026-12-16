@@ -25,7 +25,8 @@ from equipment import (
 )
 from party import Party
 from quests import QuestJournal
-from savegame import SAVE_PATH
+from savegame import SAVE_PATH, SaveError
+from screen_registry import LOCATION_FACTORIES
 from spell import SPELL_LIBRARY
 
 
@@ -158,26 +159,19 @@ class GameContext:
         return self.quests.is_completed(quest_id)
 
     # --- save / load -----------------------------------------------------
-    # Valid save locations per savegame._state_data validation. Tags not in
-    # this set (dialog tags like "theron"/"castle", modal tags like "board"/
-    # "party_view") are skipped by snapshot_location when walking the stack.
-    VALID_SAVE_LOCATIONS = frozenset(
-        {"tavern", "outside", "blacksmith", "plaza", "county", "mere", "edrick", "pelor"}
-    )
-
     def snapshot_location(self) -> str:
         """Best location tag for save files.
 
         Walks the stack top-to-bottom looking for a tag that's a valid save
         location. This way, saving from a dialog (which sits on top of a map
         screen) saves the location of the map screen underneath, not the
-        dialog's tag. Falls back to ``"tavern"``.
+        dialog's tag.
         """
         tags = self.manager.tags()
         for tag in reversed(tags):
-            if tag in self.VALID_SAVE_LOCATIONS:
+            if tag in LOCATION_FACTORIES:
                 return tag
-        return "tavern"
+        raise SaveError("Nenhum local de salvamento registrado na pilha de telas")
 
     def game_state(self):
         """Build a ``GameState`` for the savegame module.

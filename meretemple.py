@@ -12,7 +12,6 @@ from dialog import Choice, Dialog, DialogNode
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
-from guluvia import register_dialog
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "MereTemple.png"
@@ -102,6 +101,3 @@ def build_meretemple_dialog(host) -> Dialog:
         start = "temple_locked"
     return Dialog(nodes, start, background,
                    host=host)
-
-
-register_dialog("meretemple", build_meretemple_dialog)

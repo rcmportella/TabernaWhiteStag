@@ -16,19 +16,22 @@ import grick
 import marten
 import MereHaunted
 import meretemple
-from adapters import DialogScreen
+from adapters import DialogScreen, PauseMenuScreen
 from character import Character
 from character_creation import RESULT_NEXT
 from combat import Combat
-from guluvia import HOMECOMING_MUSIC, OutsideScreen, PlazaScreen
+from dialog import Dialog
+from game_context import GameContext
+from guluvia import HOMECOMING_MUSIC, OutsideScreen, PlazaScreen, _to
 from main import GameOverScreen, TitleScreen
 from monster import GiantRat
 from party import Party
 from quests import (
     MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, QuestJournal, QuestStatus,
 )
-from savegame import GameState, save_game, slot_path
+from savegame import GameState, SaveError, load_game, save_game, slot_path
 from save_slots import SLOT_BUTTONS, SLOT_CANCEL
+from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES, _factory
 from screens import Screen, ScreenManager, Transition
 from tavern import BoardScreen, RecruitDetailsScreen, TavernScreen
 from tilemap import TileMap
@@ -36,6 +39,10 @@ from tilemap import TileMap
 
 def click(rect):
     return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center)
+
+
+class NewTestLocation(Screen):
+    tag = "test_location"
 
 
 class ScreenMusicTests(unittest.TestCase):
@@ -100,7 +107,7 @@ class ScreenMusicTests(unittest.TestCase):
             self.manager.pop()
             for name in ("theron", "aveline"):
                 dialog = Mock(open=True)
-                with patch.dict("guluvia.DIALOG_FACTORIES", {name: Mock(return_value=dialog)}):
+                with patch.dict(DIALOG_FACTORIES, {name: Mock(return_value=dialog)}):
                     self.manager._apply(tavern_screen._open_dialog(name))
                 self.manager.pop()
 
@@ -290,6 +297,58 @@ class GameOverTests(unittest.TestCase):
                 self.assertEqual(transition.kind, "replace")
                 self.assertEqual(self.ctx.save_slot, 2)
 
+    def test_registered_location_is_saved_and_restored_from_both_menus(self):
+        hero = Character("Salvo")
+        with patch.dict(LOCATION_FACTORIES, {
+            "test_location": _factory("test_game_over", "NewTestLocation"),
+        }), tempfile.TemporaryDirectory() as directory:
+            navigation = _to("test_location")(self.ctx)
+            self.assertEqual(navigation.kind, "replace")
+            location = navigation.screen
+            self.assertIsInstance(location, NewTestLocation)
+            modal = Screen(self.ctx)
+            modal.tag = "temporary_dialog"
+            self.manager.stack = [location, modal]
+            tag = GameContext.snapshot_location(self.ctx)
+            state = GameState(hero, Party(hero), [], QuestJournal(), tag)
+            path = slot_path(1, Path(directory))
+            save_game(state, path)
+            restored = load_game(path)
+            self.assertEqual(restored.location, "test_location")
+
+            with patch("main.SAVE_PATH", path):
+                transition = TitleScreen(self.ctx)._load_slot(1)
+            self.assertEqual(transition.kind, "replace")
+            self.assertIsInstance(transition.screen, NewTestLocation)
+
+            pause = PauseMenuScreen(self.ctx)
+            pause.apply_state(restored)
+            self.assertEqual(pause._pending_load.kind, "reset")
+            self.assertIsInstance(pause._pending_load.screen, NewTestLocation)
+
+            with patch.dict(LOCATION_FACTORIES, {}, clear=True):
+                with self.assertRaises(SaveError):
+                    load_game(path)
+
+    def test_registered_location_factories_match_screen_tags(self):
+        for tag, factory in LOCATION_FACTORIES.items():
+            with self.subTest(tag=tag):
+                self.assertEqual(factory(self.ctx).tag, tag)
+
+    def test_registered_dialog_factories_build_dialogs(self):
+        portraits = dict.fromkeys((
+            "Theron", "Aveline", "Edrick", "Alarico", "BaronesaDHmiss",
+            "Grick", "Marten", "malachar_vane",
+        ))
+        ctx = GameContext(self.window, Character("Herói"), self.window, portraits)
+        for tag, factory in DIALOG_FACTORIES.items():
+            with self.subTest(tag=tag):
+                self.assertIsInstance(factory(ctx), Dialog)
+
+    def test_saving_without_a_registered_location_fails(self):
+        with self.assertRaises(SaveError):
+            GameContext.snapshot_location(self.ctx)
+
     def test_continue_without_saves_and_empty_slot_leave_menu_open(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch("main.SAVE_PATH", slot_path(1, Path(directory))):
@@ -310,7 +369,7 @@ class GameOverTests(unittest.TestCase):
         self.ctx.game_over = True
         with patch("main.run_character_creation", return_value=(RESULT_NEXT, hero)), \
                 patch("tavern.TavernScreen"), \
-                patch.dict("guluvia.DIALOG_FACTORIES", {"theron": Mock()}):
+                patch.dict(DIALOG_FACTORIES, {"theron": Mock()}):
             transitions = screen.handle_event(click(screen.buttons["new_game"]))
         self.assertEqual([transition.kind for transition in transitions], ["replace", "push"])
         self.assertIs(self.ctx.hero, hero)
