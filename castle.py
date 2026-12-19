@@ -19,7 +19,9 @@ from pathlib import Path
 import pygame
 
 from dialog import Dialog, DialogNode, Choice
-from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, PALACE_QUEST_ID
+from quests import (
+    MERE_INVESTIGATE_STAGE, MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, PALACE_QUEST_ID,
+)
 from screens import Transition
 
 
@@ -65,7 +67,9 @@ def _leave(dialog):
     """Accept the Mere quest and close (returns to the screen underneath)."""
     host = dialog.host
     host.accept_quest(MERE_QUEST_ID)
-    host.quests.advance(MERE_QUEST_ID, "investigate_mere")
+    progress = host.quests.progress(MERE_QUEST_ID)
+    if not progress.stage and host.quest_active(MERE_QUEST_ID):
+        host.quests.advance(MERE_QUEST_ID, MERE_INVESTIGATE_STAGE)
     dialog.close()
 
 def _leave_in_shame(dialog):

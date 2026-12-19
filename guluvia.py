@@ -25,6 +25,7 @@ from typing import Callable, Optional
 import pygame
 
 from character_creation import BUTTON, GOLD, TEXT
+from quests import MERE_INVESTIGATE_STAGE, MERE_PLAZA_CLEARED_STAGE
 from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES
 from screens import Screen, Transition, NONE
 
@@ -250,13 +251,8 @@ class MereScreen(MapScreen):
     ]
 
     def on_enter(self) -> None:
-        # Auto-open the zombie encounter until its stage has been cleared.
-        from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
-        mere_stage = self.ctx.quests.progress(MERE_QUEST_ID).stage
-        if not (
-            mere_stage == MERE_PLAZA_CLEARED_STAGE
-            or self.ctx.quest_completed(MERE_QUEST_ID)
-        ):
+        from quests import MERE_QUEST_ID
+        if not self.ctx.quest_completed(MERE_QUEST_ID):
             from adapters import DialogScreen
             dialog = DIALOG_FACTORIES["mere_haunted"](self.ctx)
             dialog.start_dialog()
@@ -395,7 +391,8 @@ COUNTY_LOCATIONS = {
         "rect": pygame.Rect(679, 384, 61, 64),
         "enter": "mere",
         "required_quest": "mere_haunting",
-        "required_quest_stage": "investigate_mere",
+        "required_quest_stage": MERE_INVESTIGATE_STAGE,
+        "additional_quest_stages": (MERE_PLAZA_CLEARED_STAGE,),
     },
     "onsau": {
         "label": "ON'Sau",
@@ -432,7 +429,7 @@ def county_location_lock_message(ctx, location_tag: str) -> str | None:
     progress = ctx.quests.progress(quest_id)
     stage_reached = (
         required_stage is None
-        or progress.stage == required_stage
+        or progress.stage in (required_stage, *entry.get("additional_quest_stages", ()))
         or ctx.quests.is_completed(quest_id)
         or ctx.quests.is_ready(quest_id)
     )

@@ -15,6 +15,7 @@ test_*.py
 !test_party_view_inventory.py
 !test_travel_rations.py
 !test_quest_rewards.py
+!test_mere_quest.py
 !test_character_progression.py
 !test_travel_rations.py
 !test_blacksmith.py

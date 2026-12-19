@@ -270,6 +270,8 @@ depois o dos demais na ordem do grupo; vendas creditam o herói. Preços
 fracionários são preservados. A estátua leva à praça: a banca à direita abre
 a loja de Edrick, a banca à esquerda está reservada para o futuro e o portão
 leva ao mapa do condado. Clique em Galluovia no mapa para voltar à praça.
+Em Mere, derrotar os zumbis libera o templo e preserva a opção de investigar
+ao voltar à aldeia. A missão permanece ativa até a conclusão no templo.
 Na primeira conversa, Edrick explica sua missão se o herói concordar em ajudar;
 aceitar o aviso no quadro não substitui essa conversa. Depois de aceitar,
 é possível acessar a loja ou visitar o porão provisório. A loja usa por enquanto
