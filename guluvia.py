@@ -25,13 +25,14 @@ from typing import Callable, Optional
 import pygame
 
 from character_creation import BUTTON, GOLD, TEXT
-from quests import MERE_INVESTIGATE_STAGE, MERE_PLAZA_CLEARED_STAGE
+from quests import MERE_INVESTIGATE_STAGE, MERE_PLAZA_CLEARED_STAGE, mere_plaza_cleared
 from screen_registry import DIALOG_FACTORIES, LOCATION_FACTORIES
 from screens import Screen, Transition, NONE
 
 
 BACKGROUND_DIR = Path(__file__).resolve().parent / "Resources" / "Background"
 HOMECOMING_MUSIC = Path(__file__).resolve().parent / "Resources" / "Music" / "397_Homecoming.mp3"
+ARGENTA_CASTLE_MUSIC = Path(__file__).resolve().parent / "Resources" / "Music" / "O_Trono_de_Raizes.mp3"
 MAP_SIZE = (1536, 1024)
 COUNTY_SIZE = (1024, 1536)
 
@@ -62,6 +63,18 @@ def _to(tag: str) -> Callable:
     def factory(ctx):
         return Transition.replace(LOCATION_FACTORIES[tag](ctx))
     return factory
+
+
+def _to_county(ctx):
+    manager = getattr(ctx, "manager", None)
+    if manager is not None and "county" in manager.tags():
+        return Transition.pop_to("county")
+    return Transition.replace(CountyScreen(ctx))
+
+
+def _leave_mere(ctx, from_dialog=False):
+    county = _to_county(ctx)
+    return [Transition.pop(), county] if from_dialog and county.kind == "replace" else county
 
 
 def _push_dialog(factory_name: str) -> Callable:
@@ -99,10 +112,14 @@ class MapScreen(Screen):
 
     # --- background ------------------------------------------------------
     @property
+    def background_file(self) -> str:
+        return self.BACKGROUND_FILE
+
+    @property
     def background(self) -> pygame.Surface:
-        key = (self.BACKGROUND_FILE, self.ctx.window.get_size())
+        key = (self.background_file, self.ctx.window.get_size())
         if key not in MapScreen._backgrounds:
-            image = pygame.image.load(str(BACKGROUND_DIR / self.BACKGROUND_FILE)).convert()
+            image = pygame.image.load(str(BACKGROUND_DIR / self.background_file)).convert()
             rect = self.image_rect()
             surface = pygame.Surface(self.ctx.window.get_size())
             surface.fill((20, 14, 10))
@@ -232,6 +249,23 @@ class PlazaScreen(MapScreen):
             on_click=_to("outside")),
     ]
 
+class PalaceArgenta(MapScreen):
+    """The Palace of Princess Argenta. Leads to the palace gate and back
+    to the county map."""
+    tag = "silver_palace"
+    music_file = ARGENTA_CASTLE_MUSIC
+    BACKGROUND_FILE = "CasteloPrincesaArgenta.png"
+
+    HOTSPOTS = [
+        Hotspot("Portão do Palácio", pygame.Rect(819, 530, 123, 164),
+            message="Entrada: disponível futuramente."),
+        Hotspot("Voltar ao mapa do condado", pygame.Rect(566, 913, 481, 109),
+            on_click=_to_county),
+    ]
+
+    def on_enter(self) -> None:
+        self.ctx.county_location = self.tag
+
 
 # ---------------------------------------------------------------------------
 # MereScreen — the haunted village of Mere.
@@ -245,18 +279,23 @@ class MereScreen(MapScreen):
 
     HOTSPOTS = [
         Hotspot("Estrada para o condado", pygame.Rect(1255, 940, 250, 52),
-                on_click=_to("county")),
+                on_click=_leave_mere),
         Hotspot("Templo de Mere", pygame.Rect(866, 49, 465, 529),
                 on_click=_push_dialog("meretemple")),
     ]
 
+    @property
+    def background_file(self) -> str:
+        if mere_plaza_cleared(self.ctx.quests):
+            from MereHaunted import DESTROYED_BACKGROUND
+            return DESTROYED_BACKGROUND.name
+        return self.BACKGROUND_FILE
+
     def on_enter(self) -> None:
-        from quests import MERE_QUEST_ID
-        if not self.ctx.quest_completed(MERE_QUEST_ID):
-            from adapters import DialogScreen
-            dialog = DIALOG_FACTORIES["mere_haunted"](self.ctx)
-            dialog.start_dialog()
-            self.ctx.manager.push(DialogScreen(self.ctx, dialog, tag="mere_haunted"))
+        from adapters import DialogScreen
+        dialog = DIALOG_FACTORIES["mere_haunted"](self.ctx)
+        dialog.start_dialog()
+        self.ctx.manager.push(DialogScreen(self.ctx, dialog, tag="mere_haunted"))
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +451,7 @@ COUNTY_LOCATIONS = {
     "silver_palace": {
         "label": "Palácio da Princesa de Prata",
         "rect": pygame.Rect(120, 160, 160, 140),
-        "enter": None,
+        "enter": "silver_palace",
         "required_quest": "silver_scepter",
         "required_quest_stage": "investigate_silver_palace",
     },
@@ -457,7 +496,7 @@ TRAVEL_TIMES = {
     ("guluvia", "onsau"): 2,
     ("guluvia", "deadmule"): 2,
     ("guluvia", "velorso"): 3,
-    ("guluvia", "silver_palace"): 2,
+    ("guluvia", "silver_palace"): 3,
     ("thorold", "mere"): 2,
     ("thorold", "onsau"): 2,
     ("mere", "silver_palace"): 2,

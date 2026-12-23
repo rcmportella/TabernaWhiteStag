@@ -3,7 +3,8 @@
 When the player travels to Mere on the county map, ``MereScreen`` (defined
 in ``guluvia.py``) is entered, which auto-opens this dialog. The dialog
 narrates the haunted village, runs a zombie combat, and after victory
-offers the choice to rest in Guluvia or return to the map and enter the temple.
+offers the choice to return to the county map or enter the temple. After the
+temple is cleared, the village offers a way back to the county map.
 """
 
 from pathlib import Path
@@ -15,17 +16,22 @@ from screens import Transition
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
 from tilemap import TileMap
 from monster import Zombie
-from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
+from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID, mere_plaza_cleared
 
 
 BACKGROUND = Path(__file__).resolve().parent / "Resources" / "Background" / "MereHaunted.png"
+DESTROYED_BACKGROUND = BACKGROUND.with_name("MereDestroyed.png")
 MERE_PLAZA_MAP = Path(__file__).resolve().parent / "MereHaunted.json"
 
 
 def build_mere_haunted_dialog(host) -> Dialog:
-    background = pygame.transform.smoothscale(
-        pygame.image.load(str(BACKGROUND)).convert(), host.window.get_size()
-    )
+    def _background(path):
+        return pygame.transform.smoothscale(
+            pygame.image.load(str(path)).convert(), host.window.get_size()
+        )
+
+    def _show_destroyed_background(dialog):
+        dialog.background = _background(DESTROYED_BACKGROUND)
 
     # --- combat callback ------------------------------------------------
     def _enter_zombie_battle(dialog):
@@ -48,18 +54,23 @@ def build_mere_haunted_dialog(host) -> Dialog:
         result = combat.run(host)
 
         if result == "victory":
-            host.accept_quest(MERE_QUEST_ID)
             host.quests.advance(MERE_QUEST_ID, MERE_PLAZA_CLEARED_STAGE)
             return "plazacleared"
         return None
 
     # --- post-battle callbacks ------------------------------------------
-    def _rest_in_guluvia(dialog):
-        """Return to the county map. The player stays positioned at Mere
-        (county_location remains "mere") so they can travel back to Guluvia
-        or elsewhere from the map."""
-        from guluvia import CountyScreen
-        dialog.pending_transition = Transition.replace(CountyScreen(host))
+    def _return_to_county(dialog):
+        from guluvia import _leave_mere
+        dialog.pending_transition = _leave_mere(host, from_dialog=True)
+        dialog.close()
+
+    def _investigate_temple(dialog):
+        from adapters import DialogScreen
+        from meretemple import build_meretemple_dialog
+        temple = build_meretemple_dialog(host)
+        dialog.pending_transition = Transition.replace(
+            DialogScreen(host, temple, tag="meretemple")
+        )
         dialog.close()
 
     # --- nodes -----------------------------------------------------------
@@ -101,18 +112,27 @@ def build_mere_haunted_dialog(host) -> Dialog:
                     "Parece que esse foi o fim dos moradores da aldeia. Foram "
                     "transformados em zumbis. Pelo aspecto do templo local, "
                     "parece que ali está a fonte dos problemas. O que fazemos agora?")],
+            on_enter=_show_destroyed_background,
             choices=[
-                Choice("Descansar em Guluvia", target=_rest_in_guluvia),
-                Choice("Investigar o templo", target=None),
+                Choice("Investigar o templo", target=_investigate_temple),
+                Choice("Voltar ao mapa do condado", target=_return_to_county),
+            ],
+        ),
+        DialogNode(
+            "questcompleted",
+            lines=[("Narrador",
+                    "Malachar foi derrotado e a ameaça sobre Mere chegou ao fim. "
+                    "A aldeia está em ruínas, mas vocês podem seguir viagem.")],
+            on_enter=_show_destroyed_background,
+            choices=[
+                Choice("Voltar ao mapa do condado", target=_return_to_county),
+                Choice("Explorar Mere", target=None),
             ],
         ),
     ]
 
-    mere_stage = host.quests.progress(MERE_QUEST_ID).stage
-    start = (
-        "plazacleared"
-        if mere_stage == MERE_PLAZA_CLEARED_STAGE
-        or host.quest_completed(MERE_QUEST_ID)
-        else "intro0"
-    )
-    return Dialog(nodes, start, background, host=host)
+    if host.quest_completed(MERE_QUEST_ID):
+        start = "questcompleted"
+    else:
+        start = "plazacleared" if mere_plaza_cleared(host.quests) else "intro0"
+    return Dialog(nodes, start, _background(BACKGROUND), host=host)

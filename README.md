@@ -29,6 +29,9 @@ quando necessário. Para um diálogo, adicione sua função construtora em
 `DIALOG_FACTORIES` e use `_push_dialog("tag")` no hotspot; não é necessário
 importar seu módulo em `main.py`. Telas modais específicas podem continuar
 usando `Transition.push()` e `Transition.pop()` diretamente.
+O Palácio da Princesa de Prata é acessível pelo mapa do condado após a
+Baronesa oferecer a missão do Cetro de Prata. O portão do palácio ainda está
+reservado para uma futura expansão; a saída retorna ao mapa do condado.
 
 # Equipamentos
 
@@ -231,8 +234,10 @@ disponíveis. Aveline oferece rumores provisórios e vende pacotes de 10 raçõe
 por 1 po. Escolha quem receberá o pacote; a compra usa o ouro do grupo, na
 mesma ordem da loja de Ragnar. É possível comprar vários pacotes, mas Aveline
 não compra rações. Outras comidas e bebidas serão adicionadas futuramente.
-No quadro, aceite missões e examine a ficha dos possíveis
-companheiros antes de recrutá-los. A ficha pode ser rolada com a roda do
+No quadro, consulte os status das missões e clique em um aviso para ver quem
+o oferece. As missões só podem ser aceitas nos diálogos com os personagens.
+Na aba Recrutas, examine a ficha dos possíveis companheiros antes de
+recrutá-los. A ficha pode ser rolada com a roda do
 mouse ou com as setas. O carisma do
 herói determina o limite de recrutas: zero até 10, um por ponto acima de 10,
 até o máximo de cinco; nenhum recruta pode ter carisma maior que o do herói.
@@ -259,7 +264,7 @@ criação dos recrutas em `tavern.py` pode ser adaptado para os outros: adicione
 cada item ao inventário antes de equipá-lo. Os equipamentos iniciais são
 aplicados a novas partidas; salvamentos existentes mantêm seus inventários.
 
-Após aceitar uma missão, aparece o botão para sair para a cidade de Guluvia;
+O botão para sair para a cidade de Guluvia está sempre disponível;
 recrutar companheiros é opcional. Na cidade, passe o mouse pelos locais e
 clique na taverna para voltar. Na loja de armas e armaduras, Ragnar compra
 armas, armaduras e escudos por 75% do valor e vende os itens definidos em
@@ -270,10 +275,13 @@ depois o dos demais na ordem do grupo; vendas creditam o herói. Preços
 fracionários são preservados. A estátua leva à praça: a banca à direita abre
 a loja de Edrick, a banca à esquerda está reservada para o futuro e o portão
 leva ao mapa do condado. Clique em Galluovia no mapa para voltar à praça.
-Em Mere, derrotar os zumbis libera o templo e preserva a opção de investigar
-ao voltar à aldeia. A missão permanece ativa até a conclusão no templo.
+Em Mere, derrotar os zumbis muda o fundo da aldeia e libera o templo. No diálogo,
+é possível investigar o templo imediatamente ou voltar ao mapa do condado;
+ao retornar à aldeia, essas opções continuam disponíveis até a conclusão no
+templo. Depois de derrotar Malachar, o diálogo de Mere oferece retorno ao
+mapa do condado ou a opção de explorar a aldeia.
 Na primeira conversa, Edrick explica sua missão se o herói concordar em ajudar;
-aceitar o aviso no quadro não substitui essa conversa. Depois de aceitar,
+o quadro apenas informa sobre a missão e não substitui essa conversa. Depois de aceitar,
 é possível acessar a loja ou visitar o porão provisório. A loja usa por enquanto
 o inventário da loja de armas, sem aplicar o desconto mencionado na conversa.
 A escolha é preservada no salvamento; salvamentos anteriores permitem iniciar

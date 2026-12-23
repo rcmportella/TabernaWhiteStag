@@ -45,7 +45,7 @@ class DialogScreen(Screen):
         if self.dialog.open:
             self.dialog.draw(window)
 
-    def handle_event(self, event: pygame.event.Event) -> Transition:
+    def handle_event(self, event: pygame.event.Event) -> Transition | list[Transition]:
         if not self.dialog.open:
             # Already closed before the event arrived — pop ourselves.
             return Transition.pop()

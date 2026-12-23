@@ -15,11 +15,14 @@ import pygame
 from character import Character
 from effects import Condition
 from equipment import RationPack
+from game_context import GameContext
 from party import Party
-from quests import QuestJournal
+from quests import PALACE_QUEST_ID, QuestJournal
 from savegame import GameState, load_game, save_game
+from screen_registry import LOCATION_FACTORIES
+from screens import ScreenManager
 from spell import RayOfFrost
-from guluvia import COUNTY_LOCATIONS, build_travel_dialog
+from guluvia import COUNTY_LOCATIONS, CountyScreen, PalaceArgenta, build_travel_dialog
 
 
 class TravelRationsTests(unittest.TestCase):
@@ -168,6 +171,84 @@ class TravelRationsTests(unittest.TestCase):
         self.assertEqual(context.county_location, "test_destination")
         self.assertIn("4 refeição", context.map_message)
         self.assertIs(dialog.pending_transition.screen, destination)
+
+    def palace_context(self):
+        context = GameContext(
+            self.window, self.hero, self.window, {}, recruits=[(self.ally, "Aliado")]
+        )
+        context.party = self.party
+        context.quests.accept(PALACE_QUEST_ID)
+        context.quests.advance(PALACE_QUEST_ID, "investigate_silver_palace")
+        return context
+
+    def test_palace_requires_quest_and_is_reachable_from_county(self):
+        context = self.palace_context()
+        manager = ScreenManager(self.window, context)
+        with patch("screens.pygame.mixer.music"):
+            manager.push(CountyScreen(context))
+            context.quests.abandon(PALACE_QUEST_ID)
+            self.assertEqual(manager.top._county_click(context, "silver_palace").kind, "none")
+            self.assertIn("bloqueado", context.map_message)
+            context.quests.accept(PALACE_QUEST_ID)
+            self.assertEqual(manager.top._county_click(context, "silver_palace").kind, "none")
+            context.quests.advance(PALACE_QUEST_ID, "investigate_silver_palace")
+
+            transition = manager.top._county_click(context, "silver_palace")
+            self.assertEqual(transition.kind, "push")
+            self.assertEqual(transition.screen.tag, "travel")
+            manager._apply(transition)
+            self.assertIn("3 dias", manager.top.dialog.current.lines[0][1])
+
+    def test_palace_travel_and_return_do_not_duplicate_county(self):
+        context = self.palace_context()
+        manager = ScreenManager(self.window, context)
+        pack = RationPack()
+        self.ally.add_item(pack)
+        with patch("screens.pygame.mixer.music"):
+            manager.push(CountyScreen(context))
+            manager._apply(manager.top._county_click(context, "silver_palace"))
+            dialog = manager.top.dialog
+            dialog.draw(self.window)
+            choice = dialog._choice_rects[0][0]
+            event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=choice.center)
+            manager._apply(manager.top.handle_event(event))
+
+            self.assertIsInstance(manager.top, PalaceArgenta)
+            self.assertEqual(manager.top.tag, "silver_palace")
+            self.assertEqual(context.county_location, "silver_palace")
+            self.assertEqual(pack.quantity, 4)
+            self.assertEqual(manager.top.background.get_size(), self.window.get_size())
+            self.assertTrue(manager.top.music_file.is_file())
+            self.assertEqual(manager.depth, 2)
+
+            exit_hotspot = manager.top.HOTSPOTS[1]
+            event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1,
+                                       pos=exit_hotspot.rect.center)
+            manager._apply(manager.top.handle_event(event))
+            self.assertIsInstance(manager.top, CountyScreen)
+            self.assertEqual(manager.depth, 1)
+            self.assertEqual(context.county_location, "silver_palace")
+
+            transition = manager.top._county_click(context, "silver_palace")
+            self.assertEqual(transition.kind, "replace")
+            manager._apply(transition)
+            self.assertIsInstance(manager.top, PalaceArgenta)
+            self.assertEqual(pack.quantity, 4)
+
+    def test_palace_is_registered_for_save_and_restores_current_county_location(self):
+        context = self.palace_context()
+        manager = ScreenManager(self.window, context)
+        self.assertIn("silver_palace", LOCATION_FACTORIES)
+        with patch("screens.pygame.mixer.music"), tempfile.TemporaryDirectory() as directory:
+            manager.push(PalaceArgenta(context))
+            path = Path(directory) / "save.json"
+            save_game(context.game_state(), path)
+            restored = load_game(path)
+            self.assertEqual(restored.location, "silver_palace")
+            context.county_location = "guluvia"
+            context.apply_game_state(restored)
+            manager.replace(LOCATION_FACTORIES[restored.location](context))
+            self.assertEqual(context.county_location, "silver_palace")
 
     def test_exhaustion_is_preserved_in_save_and_load(self):
         self.hero.add_exhaustion(2)

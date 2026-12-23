@@ -106,6 +106,14 @@ def build_grick_dialog(host) -> Dialog:
         pygame.image.load(str(BACKGROUND)).convert(), host.window.get_size()
     )
 
+    def _engage(dialog):
+        host.accept_quest(GRICK_QUEST_ID)
+        return "grick5"
+
+    def _relax_choice(dialog):
+        host.accept_quest(GRICK_QUEST_ID)
+        return "grick4"
+
     nodes = [
         DialogNode(
             "grick0",
@@ -128,8 +136,8 @@ def build_grick_dialog(host) -> Dialog:
             lines=[("Grick", GRICK_INTRO[3])],
             portrait=host.npc_portraits["Grick"],
             choices=[
-                Choice("Rapazes, deixem suas armas na entrada.", target="grick4"),
-                Choice("O que está havendo aqui? Quem é você?", target="grick5"),
+                Choice("Rapazes, deixem suas armas na entrada.", target=_relax_choice),
+                Choice("O que está havendo aqui? Quem é você?", target=_engage),
             ],
         ),
         DialogNode(
@@ -156,8 +164,6 @@ def build_grick_dialog(host) -> Dialog:
             ],
         ),
     ]
-
-    host.accept_quest(GRICK_QUEST_ID)
 
     if host.quest_completed(GRICK_QUEST_ID):
         start = "house_empty"

@@ -63,13 +63,21 @@ BARONESA_DHMISS_PALACE = (
 #
 # Quest transitions are recorded in the shared quest journal.
 
-def _leave(dialog):
-    """Accept the Mere quest and close (returns to the screen underneath)."""
-    host = dialog.host
+def _accept_mere_quest(host):
     host.accept_quest(MERE_QUEST_ID)
     progress = host.quests.progress(MERE_QUEST_ID)
     if not progress.stage and host.quest_active(MERE_QUEST_ID):
         host.quests.advance(MERE_QUEST_ID, MERE_INVESTIGATE_STAGE)
+
+
+def _accept_mere(dialog):
+    _accept_mere_quest(dialog.host)
+    return "Mere01_1"
+
+
+def _leave(dialog):
+    """Accept the Mere quest and close (returns to the screen underneath)."""
+    _accept_mere_quest(dialog.host)
     dialog.close()
 
 def _leave_in_shame(dialog):
@@ -113,7 +121,7 @@ def build_castle_dialog(host) -> Dialog:
             portrait=host.npc_portraits["BaronesaDHmiss"],
             choices=[Choice("Aceitar a missão", enabled=host.hero.level >= 2,
                             hint="Você precisa ser pelo menos nível 2.",
-                            target="Mere01_1"),
+                            target=_accept_mere),
                     Choice("Recusar a missão", target=_leave_in_shame)]
             ),
         DialogNode("Mere01_1",
@@ -157,7 +165,7 @@ def build_castle_dialog(host) -> Dialog:
         DialogNode("Palace_3",
             lines=[(host.hero.name, BARONESA_DHMISS_PALACE[3])],
             portrait=host.hero.portrait,
-            choices=[Choice("Até logo", target=_leave_to_the_palace)]),
+            auto_next="Palace_4"),
         DialogNode("Palace_4",
             lines=[("Baronesa DHmiss", BARONESA_DHMISS_PALACE[4])],
             portrait=host.npc_portraits["BaronesaDHmiss"], auto_next="Palace_5"),

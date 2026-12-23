@@ -166,6 +166,7 @@ class GameOverTests(unittest.TestCase):
         )
 
         village = MereHaunted.build_mere_haunted_dialog(host)
+        host.accept_quest(MERE_QUEST_ID)
         zombies_battle = village.nodes["intro3"].choices[0].target
         dialog = Mock()
         with patch.object(MereHaunted.TileMap, "load"), \

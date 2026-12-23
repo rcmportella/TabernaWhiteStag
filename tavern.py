@@ -49,8 +49,8 @@ THERON_INTRO = (
     "e você como se chama?",
     "Me chamo Theron e sou dono desta estalagem e aventureiro aposentado. "
     "Aqui você pode encontrar um quarto para descanso, alguns equipamentos básicos, "
-    "outros aventureiros para se juntar a seu grupo, e no quadro de avisos trabalho "
-    "para você e seus camaradas. Se precisar de comida e bebida fale com a Aveline "
+    "outros aventureiros para se juntar a seu grupo, e no quadro de avisos informações "
+    "sobre trabalhos para você e seus camaradas. Se precisar de comida e bebida fale com a Aveline "
     "ali atrás, ela irá cuidar de suas necessidades corporais. Agora diga, o que "
     "posso fazer por você?",
 )
@@ -389,8 +389,10 @@ class BoardScreen(Screen):
         self.tab = "quests"
         self.scroll = 0
         self.show_completed = True
+        self.selected_quest = None
         self.font = pygame.font.Font(None, 30)
         self.small_font = pygame.font.Font(None, 25)
+        self.detail_font = pygame.font.Font(None, 20)
         self.title_font = pygame.font.Font(None, 48)
 
     @staticmethod
@@ -423,6 +425,9 @@ class BoardScreen(Screen):
         _button(window, QUEST_TAB, "Missões", self.tab == "quests", self.font)
         _button(window, RECRUIT_TAB, "Recrutas", self.tab == "recruits", self.font)
         if self.tab == "quests":
+            quests = self.visible_quests()
+            if self.selected_quest not in {quest.id for quest in quests}:
+                self.selected_quest = None
             _button(
                 window,
                 COMPLETED_TAB,
@@ -430,25 +435,31 @@ class BoardScreen(Screen):
                 else "Ocultar concluídas",
                 font=self.small_font,
             )
-            _text(window, "Clique para aceitar uma missão.", (355, 305), self.small_font)
+            if self.selected_quest is None:
+                hint = "Clique para ver os avisos. Missões são aceitas nos diálogos."
+            else:
+                quest = self.ctx.quests.definition(self.selected_quest)
+                hint = f"{quest.title} — Fale com {quest.giver}."
+            _text(window, hint, (355, 305), self.small_font)
             for index, quest in enumerate(
-                self.visible_quests()[
-                    self.scroll:self.scroll + BOARD_VISIBLE_ROWS
-                ]
+                quests[self.scroll:self.scroll + BOARD_VISIBLE_ROWS]
             ):
                 rect = self.row_rect(index)
                 status = self.ctx.quests.status(quest.id)
-                disabled = status is not QuestStatus.AVAILABLE
-                pygame.draw.rect(window, BUTTON_DISABLED if disabled else BUTTON, rect)
-                _text(window, quest.description, (rect.x + 15, rect.y + 8), self.small_font)
+                pygame.draw.rect(window, BUTTON, rect)
+                pygame.draw.rect(window, GOLD if quest.id == self.selected_quest else BUTTON_DISABLED,
+                                 rect, 2)
+                _text(window, quest.title, (rect.x + 15, rect.y + 5), self.small_font)
+                _text(window, quest.description, (rect.x + 15, rect.y + 31), self.detail_font)
                 label = {
-                    QuestStatus.AVAILABLE: "Aceitar",
+                    QuestStatus.AVAILABLE: "Disponível",
                     QuestStatus.ACTIVE: "Em andamento",
-                    QuestStatus.READY: "Concluir",
+                    QuestStatus.READY: "Pronta para concluir",
                     QuestStatus.COMPLETED: "Concluída",
                 }[status]
                 _text(window, label,
-                      (rect.right - 100, rect.y + 20), self.small_font, GOLD)
+                      (rect.right - 15 - self.detail_font.size(label)[0], rect.y + 21),
+                      self.detail_font, GOLD)
         else:
             _text(window,
                   f"Recrutas: {len(self.ctx.party) - 1}/{self.ctx.party.recruitment_limit}  |  "
@@ -516,6 +527,10 @@ class BoardScreen(Screen):
         if self.tab == "quests" and COMPLETED_TAB.collidepoint(pos):
             self.show_completed = not self.show_completed
             self.clamp_scroll()
+            if self.selected_quest is not None and not any(
+                quest.id == self.selected_quest for quest in self.visible_quests()
+            ):
+                self.selected_quest = None
             return NONE
         if self.tab == "quests":
             for index, quest in enumerate(
@@ -524,8 +539,7 @@ class BoardScreen(Screen):
                 ]
             ):
                 if self.row_rect(index).collidepoint(pos):
-                    if self.ctx.quests.is_available(quest.id):
-                        self.ctx.quests.accept(quest.id)
+                    self.selected_quest = quest.id
                     break
         else:
             for index, entry in enumerate(

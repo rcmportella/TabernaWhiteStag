@@ -22,6 +22,7 @@ LOCATION_FACTORIES = {
     "plaza": _factory("guluvia", "PlazaScreen"),
     "county": _factory("guluvia", "CountyScreen"),
     "mere": _factory("guluvia", "MereScreen"),
+    "silver_palace": _factory("guluvia", "PalaceArgenta"),
 }
 
 DIALOG_FACTORIES = {

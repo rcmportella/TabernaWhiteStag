@@ -92,6 +92,13 @@ GRICK_QUEST_ID = "grick_surprise"
 MARTEN_QUEST_ID = "marten_magic_items"
 
 
+def mere_plaza_cleared(quests):
+    return (
+        quests.is_completed(MERE_QUEST_ID)
+        or quests.progress(MERE_QUEST_ID).stage == MERE_PLAZA_CLEARED_STAGE
+    )
+
+
 class QuestJournal:
     """Single API for accepting, advancing, and persisting quests."""
 

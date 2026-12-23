@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pygame
 
+from adapters import DialogScreen
 from dialog import Choice, Dialog, DialogNode
 from combat import Combat, TILE_SIZE as COMBAT_TILE_SIZE
+from screens import Transition
 from tilemap import TileMap
 from quests import MERE_PLAZA_CLEARED_STAGE, MERE_QUEST_ID
 
@@ -57,6 +59,15 @@ def change_background(dialog):
     )
 
 
+def _return_to_mere(dialog):
+    from MereHaunted import build_mere_haunted_dialog
+    host = dialog.host
+    dialog.pending_transition = Transition.replace(
+        DialogScreen(host, build_mere_haunted_dialog(host), tag="mere_haunted")
+    )
+    dialog.close()
+
+
 def build_meretemple_dialog(host) -> Dialog:
     background = pygame.transform.smoothscale(
         pygame.image.load(str(BACKGROUND)).convert(), host.window.get_size()
@@ -80,7 +91,7 @@ def build_meretemple_dialog(host) -> Dialog:
             lines=[("Narrador", TEMPLE_RETURN)],
             on_enter=change_background,
             choices=[
-                Choice("Voltar", target=None),
+                Choice("Voltar", target=_return_to_mere),
             ],
         ),
         DialogNode(
